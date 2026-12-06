@@ -46,16 +46,28 @@ public enum CodexHookTrust {
     public struct Report: Equatable, Sendable {
         /// In the order the events were asked about, which is install order.
         public let entries: [Entry]
+        /// True when `[features]` in `config.toml` explicitly sets `hooks = false`.
+        public let hooksDisabledInFeatures: Bool
+
+        public init(entries: [Entry], hooksDisabledInFeatures: Bool = false) {
+            self.entries = entries
+            self.hooksDisabledInFeatures = hooksDisabledInFeatures
+        }
 
         public var trusted: [String] { entries.filter { $0.status == .trusted }.map(\.event) }
         public var disabled: [String] { entries.filter { $0.status == .disabled }.map(\.event) }
         public var untrusted: [String] { entries.filter { $0.status == .untrusted }.map(\.event) }
-        public var isFullyTrusted: Bool { !entries.isEmpty && trusted.count == entries.count }
+        public var isFullyTrusted: Bool {
+            !hooksDisabledInFeatures && !entries.isEmpty && trusted.count == entries.count
+        }
 
         /// One line for `--doctor`. Counts, then names, then what to do —
         /// "8/8 trusted" is checkable and "looks fine" is not.
         public var summary: String {
             guard !entries.isEmpty else { return "nothing registered to check" }
+            if hooksDisabledInFeatures {
+                return "hooks disabled in [features] (hooks = false in config.toml)"
+            }
             var line = "\(trusted.count)/\(entries.count) trusted by Codex"
             if isFullyTrusted { return line }
             if untrusted.count == entries.count {
@@ -96,20 +108,20 @@ public enum CodexHookTrust {
         events: [String],
         positions: [String: SettingsMerge.Position]
     ) -> Report {
-        let records = parseStateTables(configTOML)
+        let parsed = parseConfig(configTOML)
         var entries: [Entry] = []
         for event in events {
             guard let position = positions[event] else { continue }
             let key = stateKey(settingsPath: settingsPath, event: event, position: position)
             let status: Status
-            if let record = records[key], record.hasHash {
+            if let record = parsed.records[key], record.hasHash {
                 status = record.enabled ? .trusted : .disabled
             } else {
                 status = .untrusted
             }
             entries.append(Entry(event: event, status: status))
         }
-        return Report(entries: entries)
+        return Report(entries: entries, hooksDisabledInFeatures: parsed.hooksDisabledInFeatures)
     }
 
     // MARK: - TOML, the two lines of it we need
@@ -119,27 +131,44 @@ public enum CodexHookTrust {
         var enabled = true
     }
 
-    /// Every `[hooks.state."<key>"]` table and the `trusted_hash` / `enabled`
-    /// lines beneath it, keyed by `<key>`. Any other header ends the table.
-    static func parseStateTables(_ toml: String) -> [String: StateRecord] {
+    private struct ParsedConfig {
         var records: [String: StateRecord] = [:]
-        var current: String?
+        var hooksDisabledInFeatures = false
+    }
+
+    /// Every `[hooks.state."<key>"]` table and `[features]` `hooks = false`
+    /// check. Any other header ends the active table.
+    private static func parseConfig(_ toml: String) -> ParsedConfig {
+        var parsed = ParsedConfig()
+        var currentStateKey: String?
+        var inFeatures = false
         for rawLine in toml.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix("[") {
-                current = stateTableKey(line)
-                if let key = current, records[key] == nil { records[key] = StateRecord() }
+                currentStateKey = stateTableKey(line)
+                inFeatures = (line == "[features]")
+                if let key = currentStateKey, parsed.records[key] == nil {
+                    parsed.records[key] = StateRecord()
+                }
                 continue
             }
-            guard let key = current, let pair = keyValue(line) else { continue }
+            guard let pair = keyValue(line) else { continue }
+            if inFeatures, pair.name == "hooks" {
+                parsed.hooksDisabledInFeatures = (pair.value == "false")
+                continue
+            }
+            guard let key = currentStateKey else { continue }
             switch pair.name {
-            case "trusted_hash": records[key]?.hasHash = !pair.value.isEmpty
-            case "enabled": records[key]?.enabled = pair.value != "false"
-            default: break
+            case "trusted_hash", "trusted_content_hash":
+                if !pair.value.isEmpty { parsed.records[key]?.hasHash = true }
+            case "enabled":
+                parsed.records[key]?.enabled = pair.value != "false"
+            default:
+                break
             }
         }
-        return records
+        return parsed
     }
 
     /// `[hooks.state."/path/hooks.json:stop:0:0"]` → the quoted key. Single

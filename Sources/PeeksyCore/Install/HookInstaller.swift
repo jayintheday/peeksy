@@ -53,17 +53,20 @@ public struct HookInstaller: Sendable {
     public let command: String
     public let source: AgentSource
     public let events: [HookEventSpec]
+    public let format: HookConfigFormat
 
     public init(
         settingsURL: URL = SupportPaths.claudeSettings(),
         command: String = HookSpec.shellQuoted(SupportPaths.hookScript().path),
         source: AgentSource = .claudeCode,
-        events: [HookEventSpec] = HookSpec.events
+        events: [HookEventSpec] = HookSpec.events,
+        format: HookConfigFormat = .hooksObject
     ) {
         self.settingsURL = settingsURL
         self.command = command
         self.source = source
         self.events = events
+        self.format = format
     }
 
     // MARK: - Preview
@@ -74,11 +77,11 @@ public struct HookInstaller: Sendable {
 
         let plan: SettingsMerge.Plan
         switch action {
-        case .install: plan = try SettingsMerge.install(into: before, command: command, events: events, source: source)
-        case .uninstall: plan = try SettingsMerge.uninstall(from: before, command: command, events: events, source: source)
+        case .install: plan = try SettingsMerge.install(into: before, command: command, events: events, source: source, format: format)
+        case .uninstall: plan = try SettingsMerge.uninstall(from: before, command: command, events: events, source: source, format: format)
         }
 
-        let audit = SettingsAudit.preservation(before: before, after: plan.merged, command: command, source: source)
+        let audit = SettingsAudit.preservation(before: before, after: plan.merged, command: command, source: source, format: format)
         // Both sides through the SAME serializer. That is the whole trick: the
         // key reordering `JSONSerialization` imposes appears on both sides and
         // cancels, so the diff shows the merge and nothing else.
@@ -118,17 +121,18 @@ public struct HookInstaller: Sendable {
 
         let plan: SettingsMerge.Plan
         switch preview.action {
-        case .install: plan = try SettingsMerge.install(into: current, command: command, events: events, source: source)
-        case .uninstall: plan = try SettingsMerge.uninstall(from: current, command: command, events: events, source: source)
+        case .install: plan = try SettingsMerge.install(into: current, command: command, events: events, source: source, format: format)
+        case .uninstall: plan = try SettingsMerge.uninstall(from: current, command: command, events: events, source: source, format: format)
         }
 
         let command = self.command
+        let format = self.format
         return try SettingsIO.write(plan.merged, to: settingsURL, now: now) { written in
             // Runs against the bytes on disk, re-parsed. Anything that goes
             // wrong between the merge and here — serializer, short write, full
             // disk — is caught while the original file is still in place.
             var reasons: [String] = []
-            let report = SettingsAudit.preservation(before: current, after: written, command: command, source: source)
+            let report = SettingsAudit.preservation(before: current, after: written, command: command, source: source, format: format)
             reasons.append(contentsOf: report.violations)
             if SettingsAudit.canonical(written) != SettingsAudit.canonical(plan.merged) {
                 reasons.append("the file we wrote does not match the merge we previewed")
@@ -147,7 +151,7 @@ public struct HookInstaller: Sendable {
     /// is the only answer that gets the user to fix it.
     public func isInstalled() -> Bool {
         guard let settings = try? SettingsIO.read(settingsURL) ?? [:],
-              let plan = try? SettingsMerge.install(into: settings, command: command, events: events, source: source)
+              let plan = try? SettingsMerge.install(into: settings, command: command, events: events, source: source, format: format)
         else { return false }
         return plan.isNoOp
     }
@@ -156,7 +160,7 @@ public struct HookInstaller: Sendable {
     /// `CodexHookTrust` needs to find Codex's record of it. Read-only.
     public func positions() -> [String: SettingsMerge.Position] {
         guard let settings = try? SettingsIO.read(settingsURL) ?? [:] else { return [:] }
-        return SettingsMerge.positions(in: settings, command: command, events: events, source: source)
+        return SettingsMerge.positions(in: settings, command: command, events: events, source: source, format: format)
     }
 
     // MARK: - Errors

@@ -69,8 +69,8 @@ else
     echo "    note: $ICON not found — bundling without an icon"
 fi
 
-# Both scripts are shipped as resources and synced to stable installed paths.
-for hook in hooks/peeksy-hook.sh hooks/peeksy-codex-hook.sh; do
+# All agent hook scripts are shipped as resources and synced to stable installed paths.
+for hook in hooks/peeksy-hook.sh hooks/peeksy-codex-hook.sh hooks/peeksy-antigravity-hook.sh; do
     cp "$hook" "$APP/Contents/Resources/"
     chmod +x "$APP/Contents/Resources/$(basename "$hook")"
 done

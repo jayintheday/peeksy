@@ -40,12 +40,13 @@ public enum TranscriptTitle {
     /// hand `JSONSerialization` a megabyte to reject.
     private static let maxRecordBytes = 4096
 
-    /// Cheap pre-filter. Quoted, so it cannot match a bare word in prose, and it
-    /// matches both spellings seen in the wild (`{"type":"ai-title"` compact and
-    /// `{"type": "ai-title"` spaced).
-    private static let marker = "\"ai-title\""
-    private static let eventType = "ai-title"
-    private static let titleKey = "aiTitle"
+    /// Cheap pre-filters. Quoted, so they cannot match bare words in prose, and
+    /// match both compact and spaced JSON spellings for auto-generated
+    /// (`ai-title`) and user-renamed (`custom-title`) records.
+    private static let recordTypes: [(marker: String, eventType: String, titleKey: String)] = [
+        ("\"custom-title\"", "custom-title", "customTitle"),
+        ("\"ai-title\"", "ai-title", "aiTitle"),
+    ]
 
     /// The last task title in a slice of transcript, or `nil`.
     ///
@@ -56,16 +57,20 @@ public enum TranscriptTitle {
     /// needs no special case.
     ///
     /// The `type` check is on the TOP-LEVEL object, which is what makes this
-    /// safe against a transcript that merely quotes an `ai-title` line inside a
-    /// tool result: there the top-level `type` is `user` or `assistant`.
+    /// safe against a transcript that merely quotes an `ai-title` or
+    /// `custom-title` line inside a tool result: there the top-level `type` is
+    /// `user` or `assistant`.
     public static func parse(tail: String) -> String? {
         for line in tail.split(separator: "\n").reversed() {
-            guard line.utf8.count <= maxRecordBytes, line.contains(marker) else { continue }
+            guard line.utf8.count <= maxRecordBytes,
+                  recordTypes.contains(where: { line.contains($0.marker) })
+            else { continue }
             guard let data = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data),
                   let fields = object as? [String: Any],
-                  fields["type"] as? String == eventType,
-                  let raw = fields[titleKey] as? String
+                  let type = fields["type"] as? String,
+                  let spec = recordTypes.first(where: { $0.eventType == type }),
+                  let raw = fields[spec.titleKey] as? String
             else { continue }
 
             // Same treatment `lastToolSummary` gets, for the same reason: one

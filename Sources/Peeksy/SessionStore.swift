@@ -81,7 +81,8 @@ final class SessionStore {
     /// installing the hook while the app runs clears the message.
     private(set) var claudeHookInstalled = HookProbe.isInstalled()
     private(set) var codexHookInstalled = AgentHookConfiguration.codex.installer().isInstalled()
-    var hookInstalled: Bool { claudeHookInstalled || codexHookInstalled }
+    private(set) var antigravityHookInstalled = AgentHookConfiguration.antigravity.installer().isInstalled()
+    var hookInstalled: Bool { claudeHookInstalled || codexHookInstalled || antigravityHookInstalled }
 
     /// pid → owning application. Cached because the answer cannot change for a
     /// live pid and the lookup walks the process tree. Resolved for every
@@ -120,9 +121,16 @@ final class SessionStore {
     @ObservationIgnored private let activator: any AppActivating
     @ObservationIgnored private let ownerLookup: @Sendable (Int32) -> OwningApp?
     @ObservationIgnored private let titleReader: TranscriptTitleReader
-    /// The `ps` sweep behind `refreshAgentPids`. A seam, for the same reason
-    /// `ownerLookup` is one: it forks a process, and no test may.
-    @ObservationIgnored private let pidScanner: @Sendable () -> Set<Int32>?
+    /// The `ps` sweep behind `refreshAgentPids`: tracks live agent pids for
+    /// liveness AND discovers newly opened terminal agent processes without
+    /// adding a second timer or extra steady-state forks.
+    @ObservationIgnored private let processSweeper: @Sendable (Set<Int32>) -> ProcessScanner.SweepResult?
+    /// Terminal pids the user explicitly dismissed; kept out of periodic
+    /// rediscovery until the process exits.
+    @ObservationIgnored private var dismissedPids: Set<Int32> = []
+    /// Debounce timestamp for on-demand terminal sweeps triggered when a shared
+    /// Codex `app-server` daemon hook arrives without a tty.
+    @ObservationIgnored private var lastImmediateSweepAt: Date = .distantPast
 
     /// Focus work runs here. `TerminalFocuser` spawns `osascript` and
     /// `activate` talks to the window server; neither may ever run on the main
@@ -169,14 +177,16 @@ final class SessionStore {
         activator: any AppActivating,
         ownerLookup: @escaping @Sendable (Int32) -> OwningApp?,
         titleReader: TranscriptTitleReader = .system,
-        pidScanner: @escaping @Sendable () -> Set<Int32>? = { ProcessScanner().liveAgentPids(names: AgentRegistry.processNames) }
+        processSweeper: @escaping @Sendable (Set<Int32>) -> ProcessScanner.SweepResult? = {
+            ProcessScanner().sweep(excludingPids: $0)
+        }
     ) {
         self.registry = registry
         self.focuser = focuser
         self.activator = activator
         self.ownerLookup = ownerLookup
         self.titleReader = titleReader
-        self.pidScanner = pidScanner
+        self.processSweeper = processSweeper
         publish()
     }
 
@@ -191,6 +201,20 @@ final class SessionStore {
             // not an option — one captured session produced 281 events.
             if envelope.source == .claudeCode, let path = envelope.transcriptPath, !path.isEmpty {
                 transcriptPaths[envelope.key] = path
+            }
+            // Codex 0.160+ runs turns through `app-server-daemon`, so its first
+            // hook arrives with `tty == nil` and `dedicatedProcess == false`.
+            // Kick off an immediate (debounced) sweep to bind the terminal tab
+            // right away instead of waiting up to 15 s for the reap tick.
+            if envelope.source == .codex,
+               envelope.tty == nil,
+               envelope.dedicatedProcess == false,
+               registry[envelope.sessionID, source: .codex]?.tty == nil {
+                let now = Date()
+                if now.timeIntervalSince(lastImmediateSweepAt) >= 2 {
+                    lastImmediateSweepAt = now
+                    refreshAgentPids()
+                }
             }
         case let .removed(id):
             forgetTitle(id)
@@ -273,6 +297,7 @@ final class SessionStore {
         }
         claudeHookInstalled = HookProbe.isInstalled()
         codexHookInstalled = AgentHookConfiguration.codex.installer().isInstalled()
+        antigravityHookInstalled = AgentHookConfiguration.antigravity.installer().isInstalled()
         refreshTitles()
         publish()
         // The notch hangs its menu-bar re-measurement off this tick rather than
@@ -296,11 +321,23 @@ final class SessionStore {
     /// here would tell the reaper that nothing on the machine is an agent, and
     /// every row would fall to `orphanTTL` at once.
     private func refreshAgentPids() {
-        let scanner = pidScanner
+        let sweeper = processSweeper
+        var excluded = dismissedPids
+        for session in registry.sessions.values {
+            if let pid = session.pid { excluded.insert(pid) }
+        }
+        let excludedSnapshot = excluded
         titleQueue.async { [weak self] in
-            guard let pids = scanner() else { return }
-            let scan = AgentPidScan(pids: pids, at: Date())
-            Task { @MainActor in self?.registry.agentPidScan = scan }
+            guard let result = sweeper(excludedSnapshot) else { return }
+            let scan = AgentPidScan(pids: result.livePids, at: Date())
+            Task { @MainActor in
+                guard let self else { return }
+                self.registry.agentPidScan = scan
+                self.dismissedPids.formIntersection(result.livePids)
+                for entry in result.newTerminalSessions {
+                    self.bootstrap(entry.processes, source: entry.source)
+                }
+            }
         }
     }
 
@@ -400,6 +437,7 @@ final class SessionStore {
     /// rows in a row is the whole use case.
     func dismiss(_ session: Session) {
         guard registry.remove(id: session.id, source: session.source) else { return }
+        if let pid = session.pid { dismissedPids.insert(pid) }
         uiLog.info("dismissed \(session.id, privacy: .public)")
         forgetTitle(session.key)
         pruneOwnerCache()

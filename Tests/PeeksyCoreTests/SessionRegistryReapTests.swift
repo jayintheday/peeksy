@@ -61,7 +61,7 @@ struct SessionRegistryReapTests {
         #expect(r.aggregate().attentionCount == 1)
         #expect(r.aggregate().top == .needsAttention)
 
-        reap(&r, at: t0.addingTimeInterval(1800), agents: [1])
+        _ = reap(&r, at: t0.addingTimeInterval(1800), agents: [1])
 
         #expect(r.aggregate().attentionCount == 0)
         #expect(r.aggregate().top == .idle)

@@ -9,6 +9,7 @@ import Foundation
 public enum AgentSource: String, Sendable, Codable, CaseIterable {
     case claudeCode = "claude-code"
     case codex
+    case antigravity
 
     /// A second agent that exists only so the seam can be exercised.
     ///
@@ -28,6 +29,7 @@ public enum AgentSource: String, Sendable, Codable, CaseIterable {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
         case .mock: return "Mock Agent"
         }
     }

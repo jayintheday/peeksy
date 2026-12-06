@@ -44,7 +44,7 @@ final class HookInstallModel {
     ) {
         self.action = action
         self.installer = installer
-        self.agent = installer.source == .codex ? .codex : .claudeCode
+        self.agent = AgentHookConfiguration.allCases.first { $0.source == installer.source } ?? .claudeCode
         self.onClose = onClose
         refresh()
     }

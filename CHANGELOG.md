@@ -4,11 +4,14 @@
 
 ### Added
 
-- `--doctor` reads Codex's hook trust record (`[hooks.state]` in `$CODEX_HOME/config.toml`) and reports, per event, whether Peeksy's hook is trusted, disabled, or waiting for review in `/hooks`. Registration alone was already reported; this is the line that says whether Codex will actually run it.
+- **Antigravity CLI (`agy`) support** (verified on 1.5.25): `AntigravityAdapter` for camelCase lifecycle payloads (`SessionStart`, `PreInvocation`, `PostInvocation`, `PostToolUse`, `Stop`, plus `USER_CANCELED` interruption handling; `PreToolUse` is deliberately omitted because Antigravity denies tool calls when an observer emits `{}`), `hooks/peeksy-antigravity-hook.sh`, terminal `agy` process discovery (at launch and on the 15 s sweep, excluding `acp`, `remote-control`, and `mic-serve`), and named-hook installer support for `~/.gemini/config/hooks.json` (`--agent antigravity` and the Agent hooks sheet).
+- **Claude Code 2.1.x updates** (verified on 2.1.337): registers `StopFailure` so API-error turn terminations settle cleanly instead of stranding rows green; recognises `elicitation_dialog` notifications, `Elicitation`/`ElicitationResult`, `PermissionDenied`, and `CwdChanged` (`new_cwd`); reads `custom-title` (`/rename`) records alongside `ai-title` in `TranscriptTitle`.
+- **Codex CLI 0.172.0 / app-server-daemon 0.174.0 updates**: discovers newly opened terminal `codex` sessions on the 15 s sweep; adopts `app-server-daemon` hooks onto their matching terminal placeholder by `(source, cwd)` while preserving the terminal's real PID/TTY for click-to-focus; excludes `app-server-daemon`, `exec-server`, `remote-control`, and `--managed-daemon` from dedicated terminal process discovery; supports `cmd` tool summaries (`exec_command`) and `PostToolUseFailure`; `--doctor` reads Codex's hook trust record (`[hooks.state]` in `$CODEX_HOME/config.toml`, accepting both `trusted_hash` and `trusted_content_hash`) and warns when `[features] hooks = false` disables hooks globally.
 
 ### Changed
 
-- README and the install sheet now spell out the three reasons a Codex session shows nothing after install: untrusted hooks, a session started before the registration, and a session trusted mid-run that has not yet had a prompt.
+- `ToolSummary` recognises Codex (`cmd`) and Antigravity (`CommandLine`, `Path`, `TargetFile`, `DirectoryPath`, `SearchPath`, `query`, `pattern`) tool input keys in addition to Claude Code's keys.
+- README and the install sheet now document Antigravity setup alongside Claude Code and Codex, and spell out the three reasons a Codex session shows nothing after install: untrusted hooks, a session started before the registration, and a session trusted mid-run that has not yet had a prompt.
 
 ## 0.2.0 — 2026-09-14
 

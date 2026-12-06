@@ -114,8 +114,9 @@ struct SettingsMergeInstallTests {
         for event in ["SubagentStop", "PreCompact"] {
             #expect(canonical(hooksAfter[event]) == canonical((before[HookSpec.hooksKey] as? [String: Any])?[event]))
         }
-        // No new events invented.
-        #expect(hooksAfter.count == SettingsFixture.hookEventCount)
+        // Only existing events plus the ones we register — no extra events invented.
+        let hooksBefore = try #require(before[HookSpec.hooksKey] as? [String: Any])
+        #expect(Set(hooksAfter.keys) == Set(hooksBefore.keys).union(HookSpec.events.map(\.event)))
     }
 
     @Test("installing twice changes nothing the second time")
@@ -140,7 +141,7 @@ struct SettingsMergeInstallTests {
     func emptySettings() throws {
         let plan = try SettingsMerge.install(into: [:], command: SettingsFixture.ourCommand)
         let hooks = try #require(plan.merged[HookSpec.hooksKey] as? [String: Any])
-        #expect(hooks.count == 9)
+        #expect(hooks.count == 10)
         #expect(plan.merged.count == 1)
     }
 
@@ -150,7 +151,7 @@ struct SettingsMergeInstallTests {
         let plan = try SettingsMerge.install(into: before, command: SettingsFixture.ourCommand)
         #expect(plan.merged["model"] as? String == "opus")
         #expect(canonical(plan.merged["permissions"]) == canonical(before["permissions"]))
-        #expect((plan.merged[HookSpec.hooksKey] as? [String: Any])?.count == 9)
+        #expect((plan.merged[HookSpec.hooksKey] as? [String: Any])?.count == 10)
     }
 }
 
@@ -334,9 +335,9 @@ struct SettingsAuditTests {
         #expect(report.foreignGroupsBefore == SettingsFixture.foreignGroupCount)
         #expect(report.foreignGroupsAfter == SettingsFixture.foreignGroupCount)
         #expect(report.ourGroupsBefore == 0)
-        #expect(report.ourGroupsAfter == 9)
+        #expect(report.ourGroupsAfter == 10)
         #expect(report.summary.contains("18/18 foreign hook groups preserved"))
-        #expect(report.summary.contains("9 groups added"))
+        #expect(report.summary.contains("10 groups added"))
     }
 
     @Test("a dropped top-level key is caught")

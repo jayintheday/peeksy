@@ -177,4 +177,39 @@ struct ClaudeCodeAdapterTests {
         #expect(AgentSource.claudeCode.displayName == "Claude Code")
         #expect(ClaudeCodeAdapter.processNames == ["claude"])
     }
+
+    @Test("Claude Code 2.1.x events: StopFailure, elicitation_dialog, Elicitation, PermissionDenied, CwdChanged")
+    func modernClaudeCodeEvents() throws {
+        var r = SessionRegistry()
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"UserPromptSubmit","cwd":"/a"}"#)), now: t0)
+        #expect(r["s"]?.state == .working)
+
+        // StopFailure settles the turn to .done rather than stranding it green.
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"StopFailure"}"#)), now: t0)
+        #expect(r["s"]?.state == .done)
+
+        // elicitation_dialog raises attention.
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"Notification","notification_type":"elicitation_dialog"}"#)), now: t0)
+        #expect(r["s"]?.state == .needsAttention)
+
+        // Elicitation attaches a pending prompt and ElicitationResult clears it.
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"Elicitation","message":"Enter API key"}"#)), now: t0)
+        #expect(r["s"]?.state == .needsAttention)
+        #expect(r["s"]?.pendingPermission?.summary == "Enter API key")
+
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"ElicitationResult"}"#)), now: t0)
+        #expect(r["s"]?.state == .working)
+        #expect(r["s"]?.pendingPermission == nil)
+
+        // PermissionDenied clears pendingPermission and keeps working.
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#)), now: t0)
+        #expect(r["s"]?.state == .needsAttention)
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"PermissionDenied","tool_name":"Bash"}"#)), now: t0)
+        #expect(r["s"]?.state == .working)
+        #expect(r["s"]?.pendingPermission == nil)
+
+        // CwdChanged updates cwd from new_cwd.
+        r.apply(try #require(normalize(#"{"session_id":"s","hook_event_name":"CwdChanged","new_cwd":"/b/repo"}"#)), now: t0)
+        #expect(r["s"]?.cwd == "/b/repo")
+    }
 }
