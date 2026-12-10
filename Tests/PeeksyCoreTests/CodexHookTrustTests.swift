@@ -190,6 +190,33 @@ struct CodexHookTrustTests {
             #expect(report.untrusted == ["Stop"])
         }
     }
+
+    @Test("Codex 0.172+ trusted_content_hash counts as a trust record")
+    func contentHashTrustRecord() {
+        let toml = """
+        [hooks.state."\(settingsPath):stop:0:0"]
+        trusted_content_hash = "sha256:abcdef"
+        """
+        let report = CodexHookTrust.audit(configTOML: toml, settingsPath: settingsPath,
+                                          events: ["Stop"], positions: ["Stop": .init(group: 0, hook: 0)])
+        #expect(report.isFullyTrusted)
+    }
+
+    @Test("[features] hooks = false surfaces a clear warning even when records exist")
+    func hooksDisabledInFeatures() {
+        let toml = """
+        [features]
+        hooks = false
+
+        [hooks.state."\(settingsPath):stop:0:0"]
+        trusted_hash = "sha256:abcdef"
+        """
+        let report = CodexHookTrust.audit(configTOML: toml, settingsPath: settingsPath,
+                                          events: ["Stop"], positions: ["Stop": .init(group: 0, hook: 0)])
+        #expect(report.hooksDisabledInFeatures)
+        #expect(!report.isFullyTrusted)
+        #expect(report.summary.contains("hooks = false"))
+    }
 }
 
 @Suite("SettingsMerge.positions")

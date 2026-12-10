@@ -17,7 +17,7 @@ public enum AgentRegistry {
     /// Computed, not a stored global: a stored `let` of existential metatypes
     /// buys nothing and costs a global-initialiser.
     public static var all: [any AgentAdapter.Type] {
-        [ClaudeCodeAdapter.self, CodexAdapter.self]
+        [ClaudeCodeAdapter.self, CodexAdapter.self, AntigravityAdapter.self]
     }
 
     public static var processNames: Set<String> {

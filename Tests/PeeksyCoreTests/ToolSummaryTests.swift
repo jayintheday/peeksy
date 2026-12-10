@@ -110,4 +110,12 @@ struct ToolSummaryTests {
         let r = ToolSummary.describe(toolName: "Bash", input: ["command": String(repeating: "é", count: 100)])
         #expect(r.summary.count == 60)
     }
+
+    @Test("Codex cmd and Antigravity CommandLine/Path/query keys are summarised")
+    func crossAgentToolKeys() {
+        #expect(ToolSummary.describe(toolName: "exec_command", input: ["cmd": "git status"]).summary == "exec_command: git status")
+        #expect(ToolSummary.describe(toolName: "run_command", input: ["CommandLine": "swift build"]).summary == "run_command: swift build")
+        #expect(ToolSummary.describe(toolName: "read_file", input: ["Path": "/work/Package.swift"]).summary == "read_file: /work/Package.swift")
+        #expect(ToolSummary.describe(toolName: "search_web", input: ["query": "codex hooks"]).summary == "search_web: codex hooks")
+    }
 }

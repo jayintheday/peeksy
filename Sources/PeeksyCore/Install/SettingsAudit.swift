@@ -56,15 +56,16 @@ public enum SettingsAudit {
         before: [String: Any],
         after: [String: Any],
         command: String,
-        source: AgentSource = .claudeCode
+        source: AgentSource = .claudeCode,
+        format: HookConfigFormat = .hooksObject
     ) -> Report {
         var violations: [String] = []
+        let containerKey = SettingsMerge.containerKey(for: format)
 
-        // 1. Every top-level key except `hooks` must survive byte-identically.
-        //    This is the check that catches a `Codable`-shaped mistake: nine of
-        //    the thirteen keys in the real file are ones this app has never
-        //    heard of.
-        for key in before.keys.sorted() where key != HookSpec.hooksKey {
+        // 1. Every top-level key except our hook container must survive byte-identically.
+        //    For Claude/Codex that is every non-`hooks` key; for Antigravity it is
+        //    every other named hook in `~/.gemini/config/hooks.json`.
+        for key in before.keys.sorted() where key != containerKey {
             guard let afterValue = after[key] else {
                 violations.append("top-level key \"\(key)\" was dropped")
                 continue
@@ -74,8 +75,21 @@ public enum SettingsAudit {
             }
         }
 
-        let beforeHooks = before[HookSpec.hooksKey] as? [String: Any] ?? [:]
-        let afterHooks = after[HookSpec.hooksKey] as? [String: Any] ?? [:]
+        let beforeHooks = before[containerKey] as? [String: Any] ?? [:]
+        let afterHooks = after[containerKey] as? [String: Any] ?? [:]
+
+        // For named hook maps (Antigravity), preserve scalar metadata such as `"enabled"`.
+        if case .namedHookMap = format {
+            for key in beforeHooks.keys.sorted() where !(beforeHooks[key] is [Any]) {
+                guard let afterValue = afterHooks[key] else {
+                    violations.append("hook property \"\(key)\" was dropped")
+                    continue
+                }
+                if canonical(beforeHooks[key]) != canonical(afterValue) {
+                    violations.append("hook property \"\(key)\" changed")
+                }
+            }
+        }
 
         // 2. Foreign groups, per event, in order.
         let beforeForeign = foreignGroups(in: beforeHooks, command: command, source: source)

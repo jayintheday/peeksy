@@ -65,6 +65,72 @@ struct CodexSupportTests {
         #expect(r.sessions.count == 2)
     }
 
+    @Test("Codex app-server daemon hook adopts a unique terminal placeholder by cwd and preserves its terminal tty/pid")
+    func sharedDaemonAdoptsTerminalByCwd() {
+        var r = SessionRegistry()
+        r.seed([DiscoveredProcess(pid: 7289, tty: "ttys031", cwd: "/work/project")], source: .codex, now: now)
+        let daemonPrompt = HookEnvelope(
+            source: .codex, sessionID: "thread-1", hookEventName: "UserPromptSubmit",
+            cwd: "/work/project", pid: 21940, tty: nil, receivedAt: now,
+            turnID: "turn-1", dedicatedProcess: false)
+        r.apply(daemonPrompt, now: now)
+        #expect(r.sessions.count == 1)
+        let adopted = r["thread-1", source: .codex]
+        #expect(adopted?.origin == .hook)
+        #expect(adopted?.state == .working)
+        #expect(adopted?.pid == 7289)
+        #expect(adopted?.tty == "ttys031")
+        #expect(adopted?.dedicatedProcess == true)
+
+        // Subsequent events from the shared daemon must not clobber the terminal pid/tty.
+        let daemonTool = HookEnvelope(
+            source: .codex, sessionID: "thread-1", hookEventName: "PreToolUse",
+            cwd: "/work/project", toolName: "exec_command", toolSummary: "exec_command: swift test",
+            pid: 21940, tty: nil, receivedAt: now, turnID: "turn-1", dedicatedProcess: false)
+        r.apply(daemonTool, now: now)
+        #expect(r["thread-1", source: .codex]?.pid == 7289)
+        #expect(r["thread-1", source: .codex]?.tty == "ttys031")
+        #expect(r["thread-1", source: .codex]?.dedicatedProcess == true)
+    }
+
+    @Test("Shared daemon hook does not guess when two Codex terminals share the same cwd")
+    func sharedDaemonDoesNotGuessAmbiguousCwd() {
+        var r = SessionRegistry()
+        r.seed([
+            DiscoveredProcess(pid: 7289, tty: "ttys031", cwd: "/work/project"),
+            DiscoveredProcess(pid: 7290, tty: "ttys032", cwd: "/work/project"),
+        ], source: .codex, now: now)
+        let daemonPrompt = HookEnvelope(
+            source: .codex, sessionID: "thread-1", hookEventName: "UserPromptSubmit",
+            cwd: "/work/project", pid: 21940, tty: nil, receivedAt: now,
+            turnID: "turn-1", dedicatedProcess: false)
+        r.apply(daemonPrompt, now: now)
+        #expect(r.sessions.count == 3)
+        #expect(r["thread-1", source: .codex]?.tty == nil)
+    }
+
+    @Test("Reverse adoption binds a newly swept Codex terminal onto an already-live shared-daemon hook row")
+    func sweepBindsTerminalToLiveDaemonSession() {
+        var r = SessionRegistry()
+        // Hook arrives first from app-server-daemon (no tty, shared pid).
+        let daemonPrompt = HookEnvelope(
+            source: .codex, sessionID: "thread-1", hookEventName: "UserPromptSubmit",
+            cwd: "/tmp/my-repo", pid: 21940, tty: nil, receivedAt: now,
+            turnID: "turn-1", dedicatedProcess: false)
+        r.apply(daemonPrompt, now: now)
+        #expect(r["thread-1", source: .codex]?.tty == nil)
+
+        // Sweep discovers the Terminal codex process (/private/tmp alias from lsof).
+        let bound = r.seed([DiscoveredProcess(pid: 24935, tty: "ttys023", cwd: "/private/tmp/my-repo")],
+                           source: .codex, now: now)
+        #expect(bound == ["thread-1"])
+        #expect(r.sessions.count == 1)
+        #expect(r["thread-1", source: .codex]?.pid == 24935)
+        #expect(r["thread-1", source: .codex]?.tty == "ttys023")
+        #expect(r["thread-1", source: .codex]?.dedicatedProcess == true)
+        #expect(r["thread-1", source: .codex]?.state == .working)
+    }
+
     @Test("Lifecycle, interruption and completion use the shared states")
     func lifecycle() {
         var r = SessionRegistry()

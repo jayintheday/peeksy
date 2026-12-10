@@ -15,13 +15,13 @@ struct ProjectLabelTests {
 
     @Test("the key is the FULL path — basenames collide on a real machine")
     func keyIsFullPath() {
-        // These four all live on the author's machine. Two pairs of them share
+        // These four paths model a single machine. Two pairs of them share
         // a basename or differ only by case; keying on the basename would merge
         // unrelated sessions into one row.
-        let a = "/Users/vijay/Desktop/test-app/test-app-1"
-        let b = "/Users/vijay/Desktop/snacksnap-master/project-snacksnap"
-        let c = "/Users/vijay/Desktop/TestRepo"
-        let d = "/Users/vijay/Desktop/Testrepo-Friendsofclaude"
+        let a = "/Users/test-user/Desktop/test-app/test-app-1"
+        let b = "/Users/test-user/Desktop/sample-app-master/project-sample-app"
+        let c = "/Users/test-user/Desktop/TestRepo"
+        let d = "/Users/test-user/Desktop/Testrepo-example"
 
         #expect(ProjectLabel.projectKey(a) == a)
         #expect(ProjectLabel.projectKey(b) == b)
@@ -38,7 +38,7 @@ struct ProjectLabelTests {
 
     @Test("display is the last two segments")
     func displayIsLastTwo() {
-        #expect(ProjectLabel.display("/Users/vijay/Desktop/TestRepo/peeksy") == "TestRepo/peeksy")
+        #expect(ProjectLabel.display("/Users/test-user/Desktop/TestRepo/peeksy") == "TestRepo/peeksy")
         #expect(ProjectLabel.display("/a/b") == "a/b")
     }
 
@@ -77,12 +77,12 @@ struct ProjectLabelTests {
         let s = Session(
             id: "s",
             source: .claudeCode,
-            cwd: "/Users/vijay/Desktop/TestRepo/peeksy",
+            cwd: "/Users/test-user/Desktop/TestRepo/peeksy",
             updatedAt: t0,
             createdAt: t0
         )
 
         #expect(s.projectDisplay == "TestRepo/peeksy")
-        #expect(s.projectKey == "/Users/vijay/Desktop/TestRepo/peeksy")
+        #expect(s.projectKey == "/Users/test-user/Desktop/TestRepo/peeksy")
     }
 }

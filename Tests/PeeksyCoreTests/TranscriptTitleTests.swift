@@ -140,6 +140,15 @@ struct TranscriptTitleTests {
         // 1 881 transcripts. Shrinking this constant silently drops titles.
         #expect(TranscriptTitle.tailBytes >= 44_544 * 2)
     }
+
+    @Test("custom-title records from /rename are parsed and compete chronologically with ai-title")
+    func customTitleSupport() {
+        let custom = #"{"type":"custom-title","customTitle":"Ship Antigravity support","sessionId":"s1"}"#
+        #expect(TranscriptTitle.parse(tail: [record("auto title"), custom].joined(separator: "\n"))
+                == "Ship Antigravity support")
+        #expect(TranscriptTitle.parse(tail: [custom, record("later auto title")].joined(separator: "\n"))
+                == "later auto title")
+    }
 }
 
 @Suite("TranscriptTitleReader")

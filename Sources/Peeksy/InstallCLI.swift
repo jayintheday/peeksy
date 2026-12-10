@@ -51,7 +51,7 @@ enum InstallCLI {
             case "--agent":
                 guard let value = value(after: index, in: arguments),
                       let agent = AgentHookConfiguration(rawValue: value) else {
-                    return .failure(Complaint(description: "--agent must be claude-code or codex"))
+                    return .failure(Complaint(description: "--agent must be claude-code, codex, or antigravity"))
                 }
                 options.agent = agent
                 index += 1
@@ -197,7 +197,16 @@ enum InstallCLI {
             // It follows that this path no longer reads settings.json at all,
             // so it cannot fail on a settings file that is missing or broken,
             // which is exactly when somebody reaches for this flag.
-            print(try SettingsIO.canonicalText(HookSpec.snippet(command: command, events: options.agent.events)), terminator: "")
+            print(
+                try SettingsIO.canonicalText(
+                    HookSpec.snippet(
+                        command: command,
+                        events: options.agent.events,
+                        format: options.agent.format
+                    )
+                ),
+                terminator: ""
+            )
             return 0
         } catch {
             return fail(describe(error))
@@ -262,9 +271,16 @@ enum InstallCLI {
     }
 
     private static func escapeHatch(_ options: Options) -> String {
-        """
+        let target: String
+        switch options.agent.format {
+        case .hooksObject:
+            target = "the \"hooks\" object of \(options.settingsURL.lastPathComponent)"
+        case .namedHookMap:
+            target = options.settingsURL.lastPathComponent
+        }
+        return """
         You can install by hand instead — this prints the block to merge into
-        the "hooks" object of \(options.settingsURL.lastPathComponent):
+        \(target):
           Peeksy --print-hook-json --agent \(options.agent.rawValue)
         """
     }
@@ -296,7 +312,7 @@ enum InstallCLI {
     private static func usage(_ message: String) -> Int32 {
         printErr("error: \(message)")
         printErr("")
-        printErr("usage (all modes accept --agent claude-code|codex; default claude-code):")
+        printErr("usage (all modes accept --agent claude-code|codex|antigravity; default claude-code):")
         printErr("  Peeksy --install-hook   [--yes] [--dry-run] [--settings PATH] [--hook-path PATH]")
         printErr("  Peeksy --uninstall-hook [--yes] [--dry-run] [--settings PATH]")
         printErr("  Peeksy --print-hook-json            [--hook-path PATH]")
