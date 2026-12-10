@@ -13,6 +13,7 @@ public enum ClaudeCodeAdapter: AgentAdapter {
         // No session id, no session. Everything downstream is keyed on it.
         guard let sessionID = nonEmpty(raw.string("session_id")) else { return nil }
 
+        let hookEventName = nonEmpty(raw.string("hook_event_name")) ?? ""
         let toolName = nonEmpty(raw.string("tool_name"))
         var toolSummary: String?
         var toolDetail: String?
@@ -20,19 +21,28 @@ public enum ClaudeCodeAdapter: AgentAdapter {
             let described = ToolSummary.describe(toolName: toolName, input: raw.object("tool_input"))
             toolSummary = described.summary
             toolDetail = described.detail
+        } else if hookEventName == "Elicitation" {
+            let prompt = nonEmpty(raw.string("message")) ?? nonEmpty(raw.string("mcp_server_name"))
+            if let prompt {
+                let collapsed = ToolSummary.collapse(prompt)
+                toolSummary = ToolSummary.truncate(collapsed, to: ToolSummary.maxColumns)
+                toolDetail = collapsed
+            }
         }
 
         // Claude Code has shipped both spellings; accept either.
         let permissionRequestID =
             nonEmpty(raw.string("permission_request_id")) ?? nonEmpty(raw.string("request_id"))
+        // `CwdChanged` may report the new directory under `new_cwd`.
+        let cwd = nonEmpty(raw.string("new_cwd")) ?? nonEmpty(raw.string("cwd"))
 
         return HookEnvelope(
             source: source,
             sessionID: sessionID,
             // Missing event name -> "" -> `default:` in the state machine, which
             // bumps updatedAt and changes nothing. Never a decode failure.
-            hookEventName: nonEmpty(raw.string("hook_event_name")) ?? "",
-            cwd: nonEmpty(raw.string("cwd")),
+            hookEventName: hookEventName,
+            cwd: cwd,
             transcriptPath: nonEmpty(raw.string("transcript_path")),
             notificationType: nonEmpty(raw.string("notification_type")),
             toolName: toolName,
@@ -41,7 +51,8 @@ public enum ClaudeCodeAdapter: AgentAdapter {
             permissionRequestID: permissionRequestID,
             pid: pid(from: raw.path("_meta", "pid")),
             tty: bareTTY(RawPayload.asString(raw.path("_meta", "tty"))),
-            receivedAt: now
+            receivedAt: now,
+            toolUseID: nonEmpty(raw.string("tool_use_id"))
         )
     }
 

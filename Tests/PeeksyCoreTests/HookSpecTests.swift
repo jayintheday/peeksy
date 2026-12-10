@@ -49,20 +49,21 @@ struct HookSpecTests {
         }
     }
 
-    @Test("the five lifecycle events take no matcher and the four tool events take \"*\"")
+    @Test("the six lifecycle events take no matcher and the four tool events take \"*\"")
     func matchersAreWhatTheyLook() {
         let byEvent = Dictionary(uniqueKeysWithValues: HookSpec.events.map { ($0.event, $0.matcher) })
         #expect(byEvent["SessionStart"] == .some(nil))
         #expect(byEvent["SessionEnd"] == .some(nil))
         #expect(byEvent["UserPromptSubmit"] == .some(nil))
         #expect(byEvent["Stop"] == .some(nil))
+        #expect(byEvent["StopFailure"] == .some(nil))
         // The one that costs the app its highest-value signal if it is wrong.
         #expect(byEvent["Notification"] == .some(nil))
         #expect(byEvent["PreToolUse"] == "*")
         #expect(byEvent["PostToolUse"] == "*")
         #expect(byEvent["PostToolUseFailure"] == "*")
         #expect(byEvent["PermissionRequest"] == "*")
-        #expect(HookSpec.events.count == 9)
+        #expect(HookSpec.events.count == 10)
     }
 
     // MARK: - snippet()
@@ -127,8 +128,8 @@ struct HookSpecTests {
             #expect(!text.contains(secret), "--print-hook-json emitted \(secret)")
         }
 
-        // And it really is small: 9 events, one group each, nothing else.
-        #expect(text.components(separatedBy: HookSpec.scriptName).count - 1 == 9)
+        // And it really is small: 10 events, one group each, nothing else.
+        #expect(text.components(separatedBy: HookSpec.scriptName).count - 1 == 10)
     }
 
     @Test("snippet() and settings-snippet.json are the same document")

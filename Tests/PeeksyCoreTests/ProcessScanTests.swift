@@ -22,7 +22,7 @@ private let realPS = """
 27991 27523 ??       /Applications/Claude.app/Contents/Frameworks/Claude Helper (Plugin).app/Contents/MacOS/Claude Helper (Plugin)
 27992 27523 ??       /Applications/Claude.app/Contents/Helpers/disclaimer
 37254 27523 ??       /Applications/Claude.app/Contents/Helpers/disclaimer
-37255 37254 ??       /Users/vijay/Library/Application Support/Claude/claude-code/2.1.219/claude.app/Contents/MacOS/claude
+37255 37254 ??       /Users/test-user/Library/Application Support/Claude/claude-code/2.1.219/claude.app/Contents/MacOS/claude
 47624 47194 ttys000  claude
  5175  4781 ttys002  claude
   501     1 ??       /usr/libexec/opendirectoryd
@@ -89,7 +89,7 @@ struct ProcessScanPSTests {
 
     @Test("a full executable path matches on its basename")
     func matchesBasename() {
-        let text = "1234 1 ttys003  /Users/vijay/.local/share/claude/versions/2.1.220/claude"
+        let text = "1234 1 ttys003  /Users/test-user/.local/share/claude/versions/2.1.220/claude"
         #expect(ProcessScan.parsePS(text, names: ["claude"]).map(\.pid) == [1234])
     }
 
@@ -131,17 +131,17 @@ struct ProcessScanLsofTests {
     private let realLsof = """
     p5175
     fcwd
-    n/Users/vijay/Desktop/TestRepo/peeksy
+    n/Users/test-user/Desktop/TestRepo/peeksy
     p47624
     fcwd
-    n/Users/vijay/Desktop/TestRepo/peeksy
+    n/Users/test-user/Desktop/TestRepo/peeksy
     """
 
     @Test("the -F field format maps pids to cwds")
     func parsesFieldFormat() {
         let cwds = ProcessScan.parseLsofCwd(realLsof)
-        #expect(cwds == [5175: "/Users/vijay/Desktop/TestRepo/peeksy",
-                         47624: "/Users/vijay/Desktop/TestRepo/peeksy"])
+        #expect(cwds == [5175: "/Users/test-user/Desktop/TestRepo/peeksy",
+                         47624: "/Users/test-user/Desktop/TestRepo/peeksy"])
     }
 
     @Test("a cwd containing a space survives — the whole reason for -F")
@@ -191,7 +191,7 @@ struct ProcessScanSeedTests {
     func seedsFromRealOutput() throws {
         let found = ProcessScan.merge(
             ProcessScan.parsePS(realPS, names: ClaudeCodeAdapter.processNames),
-            cwds: ProcessScan.parseLsofCwd("p5175\nfcwd\nn/Users/vijay/proj-a\np47624\nfcwd\nn/Users/vijay/proj-b"))
+            cwds: ProcessScan.parseLsofCwd("p5175\nfcwd\nn/Users/test-user/proj-a\np47624\nfcwd\nn/Users/test-user/proj-b"))
 
         var r = registry()
         let created = r.seed(found, source: .claudeCode, now: t0)
@@ -199,7 +199,7 @@ struct ProcessScanSeedTests {
         #expect(created.sorted() == ["boot:47624", "boot:5175"])
         let s = try #require(r["boot:5175"])
         #expect(s.tty == "ttys002")
-        #expect(s.cwd == "/Users/vijay/proj-a")
+        #expect(s.cwd == "/Users/test-user/proj-a")
         // A guess must never manufacture urgency, and the list renders
         // `.bootstrap` as "waiting…" rather than as a state.
         #expect(s.state == .idle)

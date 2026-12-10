@@ -37,7 +37,7 @@ public struct HookEnvelope: Sendable, Equatable {
     /// Anything else — a compaction notice, a plain info toast — is activity,
     /// not attention, and must leave the state alone.
     public static let attentionNotifications: Set<String> =
-        ["permission_prompt", "idle_prompt", "agent_needs_input"]
+        ["permission_prompt", "idle_prompt", "agent_needs_input", "elicitation_dialog"]
 
     public init(
         source: AgentSource,

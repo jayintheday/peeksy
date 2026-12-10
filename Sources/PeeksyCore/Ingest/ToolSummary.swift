@@ -19,8 +19,13 @@ public enum ToolSummary {
     }
 
     /// Keys tried in order. `command` first because `Bash` is the tool people
-    /// actually want to read; `url` last because `WebFetch` is the rarest.
-    private static let preferredKeys = ["command", "file_path", "path", "url"]
+    /// actually want to read; followed by Codex (`cmd`) and Antigravity
+    /// (`CommandLine`, `Path`, etc.) equivalents; `url` and search keys last.
+    private static let preferredKeys = [
+        "command", "cmd", "CommandLine",
+        "file_path", "path", "Path", "TargetFile", "DirectoryPath", "SearchPath",
+        "url", "query", "Query", "pattern", "Pattern",
+    ]
 
     /// Build both forms from a tool name and its (arbitrary) input object.
     ///

@@ -73,7 +73,7 @@ public enum SessionRowTextBuilder {
                 parts.append(owner)
             }
 
-            if (mixedSources || session.source == .codex), !parts.contains(session.source.displayName) {
+            if (mixedSources || session.source != .claudeCode), !parts.contains(session.source.displayName) {
                 parts.append(session.source.displayName)
             }
 

@@ -23,8 +23,8 @@ EOF
             PID=$CURRENT
             case "$TERM" in ttys[0-9]*) TTY=$TERM; DEDICATED=true ;; esac
             ARGS=$(ps -p "$CURRENT" -o args= 2>/dev/null)
-            # Shared app servers and remote clients are not per-thread heartbeats.
-            case "$ARGS" in *" app-server"*|*" --remote"*) DEDICATED=false ;; esac
+            # Shared app servers, exec servers, daemons and remote clients are not per-thread heartbeats.
+            case "$ARGS" in *" app-server"*|*" exec-server"*|*" remote-control"*|*" --remote"*|*" --managed-daemon"*) DEDICATED=false ;; esac
             break ;;
     esac
     CURRENT=$PARENT

@@ -109,42 +109,60 @@ public enum SettingsMerge {
     }
 
     static func ownership(of group: [String: Any], command: String, source: AgentSource = .claudeCode) -> Ownership {
-        guard let hooks = group[HookSpec.hooksKey] as? [Any], !hooks.isEmpty else { return .notOurs }
-        var mine = 0
-        for entry in hooks {
-            guard let hook = entry as? [String: Any],
-                  let stored = hook[HookSpec.commandKey] as? String
-            else { continue }
-            // Recognised by script name as well as by exact string, so a
-            // registration written by an older version is MIGRATED rather than
-            // orphaned. See `HookSpec.isOurCommand`.
-            if HookSpec.isOurCommand(stored, desired: command, source: source) { mine += 1 }
+        if let hooks = group[HookSpec.hooksKey] as? [Any], !hooks.isEmpty {
+            var mine = 0
+            for entry in hooks {
+                guard let hook = entry as? [String: Any],
+                      let stored = hook[HookSpec.commandKey] as? String
+                else { continue }
+                // Recognised by script name as well as by exact string, so a
+                // registration written by an older version is MIGRATED rather than
+                // orphaned. See `HookSpec.isOurCommand`.
+                if HookSpec.isOurCommand(stored, desired: command, source: source) { mine += 1 }
+            }
+            if mine == 0 { return .notOurs }
+            return mine == hooks.count ? .exclusive : .shared
         }
-        if mine == 0 { return .notOurs }
-        return mine == hooks.count ? .exclusive : .shared
+        if let stored = group[HookSpec.commandKey] as? String {
+            return HookSpec.isOurCommand(stored, desired: command, source: source) ? .exclusive : .notOurs
+        }
+        return .notOurs
     }
 
-    /// The command string a group actually carries, when it is exclusively ours.
-    private static func storedCommand(of group: [String: Any]) -> String? {
-        guard let hooks = group[HookSpec.hooksKey] as? [Any], hooks.count == 1,
-              let hook = hooks[0] as? [String: Any]
-        else { return nil }
-        return hook[HookSpec.commandKey] as? String
+    /// The command string a group or flat handler actually carries, when it is exclusively ours.
+    private static func storedCommand(of group: [String: Any], spec: HookEventSpec) -> String? {
+        if spec.isGrouped {
+            guard let hooks = group[HookSpec.hooksKey] as? [Any], hooks.count == 1,
+                  let hook = hooks[0] as? [String: Any]
+            else { return nil }
+            return hook[HookSpec.commandKey] as? String
+        }
+        guard group[HookSpec.hooksKey] == nil else { return nil }
+        return group[HookSpec.commandKey] as? String
     }
 
     private static func isCanonical(_ group: [String: Any], command: String, spec: HookEventSpec) -> Bool {
         var normalized = group
-        if HookSpec.matcher(of: group) == nil { normalized.removeValue(forKey: HookSpec.matcherKey) }
+        if spec.isGrouped, HookSpec.matcher(of: group) == nil {
+            normalized.removeValue(forKey: HookSpec.matcherKey)
+        }
         return SettingsAudit.canonical(normalized) == SettingsAudit.canonical(
-            HookSpec.group(command: command, matcher: spec.matcher, timeout: spec.timeout))
+            HookSpec.entry(command: command, spec: spec))
     }
 
     // MARK: - Install
 
     /// Add every missing registration. Idempotent.
-    public static func install(into settings: [String: Any], command: String, events: [HookEventSpec] = HookSpec.events, source: AgentSource = .claudeCode) throws -> Plan {
+    public static func install(
+        into settings: [String: Any],
+        command: String,
+        events: [HookEventSpec] = HookSpec.events,
+        source: AgentSource = .claudeCode,
+        format: HookConfigFormat = .hooksObject
+    ) throws -> Plan {
+        let containerKey = Self.containerKey(for: format)
         var root = settings
-        var hooks = try hooksObject(in: root)
+        var hooks = try containerObject(in: root, key: containerKey)
         var outcomes: [EventOutcome] = []
 
         for spec in events {
@@ -152,27 +170,28 @@ public enum SettingsMerge {
             let disposition: Disposition
 
             if let match = try ourGroup(in: groups, event: spec.event, command: command, source: source) {
+                let matcherMatches = !spec.isGrouped || HookSpec.matcher(of: match.group) == spec.matcher
                 if match.ownership == .shared {
                     // Somebody hand-merged our command in beside another tool's.
                     // Rewriting that group would delete their hook.
                     disposition = .unchanged
-                } else if HookSpec.matcher(of: match.group) == spec.matcher,
-                          storedCommand(of: match.group) == command,
+                } else if matcherMatches,
+                          storedCommand(of: match.group, spec: spec) == command,
                           isCanonical(match.group, command: command, spec: spec) {
                     disposition = .unchanged
                 } else {
-                    // Either the matcher is wrong — in which case the hook never
-                    // fires — or the command points at a path we no longer
+                    // Either the matcher/shape is wrong — in which case the hook
+                    // never fires — or the command points at a path we no longer
                     // install to. Both mean a registration that does nothing.
-                    // The group is ours and ours alone, so rewriting it destroys
+                    // The entry is ours and ours alone, so rewriting it destroys
                     // nothing, and it is what migrates an old install in place.
-                    groups[match.index] = HookSpec.group(command: command, matcher: spec.matcher, timeout: spec.timeout)
+                    groups[match.index] = HookSpec.entry(command: command, spec: spec)
                     disposition = .repaired
                 }
             } else {
                 // APPEND, never insert. Foreign groups keep their order and we
                 // run last, after whatever was already registered.
-                groups.append(HookSpec.group(command: command, matcher: spec.matcher, timeout: spec.timeout))
+                groups.append(HookSpec.entry(command: command, spec: spec))
                 disposition = .added
             }
 
@@ -180,24 +199,35 @@ public enum SettingsMerge {
             hooks[spec.event] = groups
         }
 
-        root[HookSpec.hooksKey] = hooks
+        root[containerKey] = hooks
         return Plan(merged: root, outcomes: outcomes)
     }
 
     // MARK: - Uninstall
 
     /// Remove every group that is exclusively ours, and nothing else.
-    public static func uninstall(from settings: [String: Any], command: String, events: [HookEventSpec] = HookSpec.events, source: AgentSource = .claudeCode) throws -> Plan {
+    public static func uninstall(
+        from settings: [String: Any],
+        command: String,
+        events: [HookEventSpec] = HookSpec.events,
+        source: AgentSource = .claudeCode,
+        format: HookConfigFormat = .hooksObject
+    ) throws -> Plan {
+        let containerKey = Self.containerKey(for: format)
         var root = settings
-        var hooks = try hooksObject(in: root)
+        var hooks = try containerObject(in: root, key: containerKey)
         var outcomes: [EventOutcome] = []
 
-        // Every event in the file, not just our nine: a stale registration under
-        // an event we no longer ask for still has to come out.
+        // Every event in the file, not just our configured ones: a stale
+        // registration under an event we no longer ask for still has to come out.
         let allEvents = Set(hooks.keys).union(events.map(\.event)).sorted()
         let specByEvent = Dictionary(uniqueKeysWithValues: events.map { ($0.event, $0) })
 
         for event in allEvents {
+            // Antigravity named hooks allow a boolean `"enabled"` flag beside event arrays.
+            if case .namedHookMap = format, event == "enabled", hooks[event] is Bool {
+                continue
+            }
             guard hooks[event] != nil else {
                 if let spec = specByEvent[event] {
                     outcomes.append(EventOutcome(spec: spec, disposition: .absent))
@@ -229,21 +259,28 @@ public enum SettingsMerge {
         }
 
         if hooks.isEmpty {
-            root.removeValue(forKey: HookSpec.hooksKey)
+            root.removeValue(forKey: containerKey)
         } else {
-            root[HookSpec.hooksKey] = hooks
+            root[containerKey] = hooks
         }
         return Plan(merged: root, outcomes: outcomes)
     }
 
     // MARK: - Shape checks
 
-    /// The `hooks` object, created when absent.
+    static func containerKey(for format: HookConfigFormat) -> String {
+        switch format {
+        case .hooksObject: return HookSpec.hooksKey
+        case let .namedHookMap(name): return name
+        }
+    }
+
+    /// The top-level hook container (`"hooks"` or a named Antigravity hook), created when absent.
     ///
     /// A missing key is an ordinary first install. A key holding something that
     /// is not an object is a file we do not understand, and we stop.
-    private static func hooksObject(in root: [String: Any]) throws -> [String: Any] {
-        guard let raw = root[HookSpec.hooksKey] else { return [:] }
+    private static func containerObject(in root: [String: Any], key: String) throws -> [String: Any] {
+        guard let raw = root[key] else { return [:] }
         guard let hooks = raw as? [String: Any] else { throw Refusal.hooksNotAnObject }
         return hooks
     }
@@ -282,22 +319,27 @@ public enum SettingsMerge {
         in settings: [String: Any],
         command: String,
         events: [HookEventSpec] = HookSpec.events,
-        source: AgentSource = .claudeCode
+        source: AgentSource = .claudeCode,
+        format: HookConfigFormat = .hooksObject
     ) -> [String: Position] {
         var found: [String: Position] = [:]
-        guard let hooks = try? hooksObject(in: settings) else { return found }
+        guard let hooks = try? containerObject(in: settings, key: containerKey(for: format)) else { return found }
         for spec in events {
             guard let groups = try? groupArray(in: hooks, event: spec.event),
-                  let owned = try? ourGroup(in: groups, event: spec.event, command: command, source: source),
-                  let entries = owned.group[HookSpec.hooksKey] as? [Any]
+                  let owned = try? ourGroup(in: groups, event: spec.event, command: command, source: source)
             else { continue }
-            for (index, raw) in entries.enumerated() {
-                guard let hook = raw as? [String: Any],
-                      let stored = hook[HookSpec.commandKey] as? String,
-                      HookSpec.isOurCommand(stored, desired: command, source: source)
-                else { continue }
-                found[spec.event] = Position(group: owned.index, hook: index)
-                break
+            if let entries = owned.group[HookSpec.hooksKey] as? [Any] {
+                for (index, raw) in entries.enumerated() {
+                    guard let hook = raw as? [String: Any],
+                          let stored = hook[HookSpec.commandKey] as? String,
+                          HookSpec.isOurCommand(stored, desired: command, source: source)
+                    else { continue }
+                    found[spec.event] = Position(group: owned.index, hook: index)
+                    break
+                }
+            } else if let stored = owned.group[HookSpec.commandKey] as? String,
+                      HookSpec.isOurCommand(stored, desired: command, source: source) {
+                found[spec.event] = Position(group: owned.index, hook: 0)
             }
         }
         return found

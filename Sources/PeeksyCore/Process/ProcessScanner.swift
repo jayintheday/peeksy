@@ -38,6 +38,10 @@ public struct ProcessScanner: Sendable {
             guard let arguments = run("/bin/ps", ["-Ao", "pid=,args="]) else { return [] }
             let dedicated = ProcessScan.dedicatedCodexPids(arguments)
             processes = processes.filter { dedicated.contains($0.pid) }
+        } else if requireTerminal && names == AntigravityAdapter.processNames {
+            guard let arguments = run("/bin/ps", ["-Ao", "pid=,args="]) else { return [] }
+            let dedicated = ProcessScan.dedicatedAntigravityPids(arguments)
+            processes = processes.filter { dedicated.contains($0.pid) }
         }
         guard !processes.isEmpty else { return [] }
 
@@ -50,6 +54,80 @@ public struct ProcessScanner: Sendable {
             return processes
         }
         return ProcessScan.merge(processes, cwds: ProcessScan.parseLsofCwd(open))
+    }
+
+    /// Combined result of one periodic `ps` sweep: every live agent pid for
+    /// liveness checks, plus any newly-opened terminal sessions (resolved with
+    /// `lsof` only when new pids actually appear).
+    public struct SweepResult: Sendable {
+        public let livePids: Set<Int32>
+        public let newTerminalSessions: [(source: AgentSource, processes: [DiscoveredProcess])]
+
+        public init(
+            livePids: Set<Int32>,
+            newTerminalSessions: [(source: AgentSource, processes: [DiscoveredProcess])]
+        ) {
+            self.livePids = livePids
+            self.newTerminalSessions = newTerminalSessions
+        }
+    }
+
+    /// One `ps` sweep for both liveness and discovery of newly-opened terminal
+    /// sessions (e.g. `agy` or `codex 0.172+`, which do not fire `SessionStart`
+    /// while sitting at an empty prompt).
+    ///
+    /// Steady state (no new terminal pids) runs the exact same single `ps` fork
+    /// as `liveAgentPids` and skips `ps args=` and `lsof` completely.
+    public func sweep(excludingPids: Set<Int32>) -> SweepResult? {
+        guard let listing = run("/bin/ps", ["-Ao", "pid=,ppid=,tty=,comm="]) else { return nil }
+        let livePids = Set(
+            ProcessScan.parsePS(listing, names: AgentRegistry.processNames, requireTerminal: false)
+                .map(\.pid)
+        )
+
+        var candidatesBySource: [(source: AgentSource, processes: [DiscoveredProcess])] = []
+        var needsArgsFilter = false
+        for adapter in AgentRegistry.all {
+            let found = ProcessScan.parsePS(listing, names: adapter.processNames, requireTerminal: true)
+                .filter { !excludingPids.contains($0.pid) }
+            guard !found.isEmpty else { continue }
+            if adapter.source == .codex || adapter.source == .antigravity {
+                needsArgsFilter = true
+            }
+            candidatesBySource.append((adapter.source, found))
+        }
+
+        guard !candidatesBySource.isEmpty else {
+            return SweepResult(livePids: livePids, newTerminalSessions: [])
+        }
+
+        if needsArgsFilter, let arguments = run("/bin/ps", ["-Ao", "pid=,args="]) {
+            let dedicatedCodex = ProcessScan.dedicatedCodexPids(arguments)
+            let dedicatedAgy = ProcessScan.dedicatedAntigravityPids(arguments)
+            candidatesBySource = candidatesBySource.compactMap { entry in
+                let filtered: [DiscoveredProcess]
+                switch entry.source {
+                case .codex: filtered = entry.processes.filter { dedicatedCodex.contains($0.pid) }
+                case .antigravity: filtered = entry.processes.filter { dedicatedAgy.contains($0.pid) }
+                case .claudeCode, .mock: filtered = entry.processes
+                }
+                return filtered.isEmpty ? nil : (entry.source, filtered)
+            }
+        }
+
+        let allNewPids = candidatesBySource.flatMap { $0.processes.map(\.pid) }
+        guard !allNewPids.isEmpty else {
+            return SweepResult(livePids: livePids, newTerminalSessions: [])
+        }
+
+        let pidList = allNewPids.map(String.init).joined(separator: ",")
+        let cwds = run("/usr/sbin/lsof", ["-a", "-p", pidList, "-d", "cwd", "-Fpn"])
+            .map(ProcessScan.parseLsofCwd) ?? [:]
+
+        let resolved = candidatesBySource.map { entry in
+            (source: entry.source, processes: ProcessScan.merge(entry.processes, cwds: cwds))
+        }
+        return SweepResult(livePids: livePids, newTerminalSessions: resolved)
     }
 
     /// Which live pids are agent processes. Blocking — call it off the main

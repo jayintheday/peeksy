@@ -5,12 +5,12 @@ import Testing
 
 @Suite("SocketPath")
 struct SocketPathTests {
-    private let normalHome = URL(fileURLWithPath: "/Users/vijay")
+    private let normalHome = URL(fileURLWithPath: "/Users/test-user")
 
     @Test("the default lives under Application Support")
     func defaultPath() {
         let url = SocketPath.resolve(env: [:], home: normalHome)
-        #expect(url.path == "/Users/vijay/Library/Application Support/Peeksy/hook.sock")
+        #expect(url.path == "/Users/test-user/Library/Application Support/Peeksy/hook.sock")
     }
 
     @Test("PEEKSY_SOCK overrides everything")

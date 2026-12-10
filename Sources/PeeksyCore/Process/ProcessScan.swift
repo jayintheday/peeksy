@@ -73,14 +73,34 @@ public enum ProcessScan {
     }
 
     /// Candidates already identified by executable name. Argument inspection
-    /// excludes shared servers and remote UI clients from terminal bootstrapping.
+    /// excludes shared servers, managed daemons, exec servers, and remote UI
+    /// clients from terminal bootstrapping.
     /// It is deliberately conservative: a false exclusion waits for hook truth.
     public static func dedicatedCodexPids(_ text: String) -> Set<Int32> {
         Set(text.split(separator: "\n").compactMap { line -> Int32? in
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard let first = fields.first, let pid = Int32(first), fields.count > 1,
                   !fields.dropFirst().contains(where: {
-                      $0 == "app-server" || $0 == "--remote" || $0.hasPrefix("--remote=")
+                      $0 == "app-server"
+                          || $0 == "app-server-daemon"
+                          || $0 == "exec-server"
+                          || $0 == "remote-control"
+                          || $0 == "--managed-daemon"
+                          || $0 == "--remote"
+                          || $0.hasPrefix("--remote=")
+                  }) else { return nil }
+            return pid
+        })
+    }
+
+    /// Excludes non-interactive Antigravity server/daemon subcommands (`acp`,
+    /// `remote-control`, `mic-serve`) from terminal bootstrapping.
+    public static func dedicatedAntigravityPids(_ text: String) -> Set<Int32> {
+        Set(text.split(separator: "\n").compactMap { line -> Int32? in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard let first = fields.first, let pid = Int32(first), fields.count > 1,
+                  !fields.dropFirst().contains(where: {
+                      $0 == "acp" || $0 == "remote-control" || $0 == "mic-serve"
                   }) else { return nil }
             return pid
         })

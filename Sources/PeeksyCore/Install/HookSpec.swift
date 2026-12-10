@@ -1,6 +1,10 @@
 import Foundation
 
-/// One hook registration: the event, and the matcher Claude Code expects for it.
+/// One hook registration: the event, the matcher (if any), optional timeout,
+/// and whether handlers are wrapped in a matcher group (`isGrouped == true`,
+/// used by Claude Code, Codex, and Antigravity tool events) or stored directly
+/// as flat handler objects (`isGrouped == false`, used by Antigravity lifecycle
+/// events).
 public struct HookEventSpec: Sendable, Equatable {
     public let event: String
     /// `nil` where the event takes no matcher — and that is NOT the same as
@@ -10,15 +14,27 @@ public struct HookEventSpec: Sendable, Equatable {
     /// exactly like "the app just never shows red".
     public let matcher: String?
     public let timeout: Int?
+    public let isGrouped: Bool
 
-    public init(event: String, matcher: String?, timeout: Int? = nil) {
+    public init(event: String, matcher: String?, timeout: Int? = nil, isGrouped: Bool = true) {
         self.event = event
         self.matcher = matcher
         self.timeout = timeout
+        self.isGrouped = isGrouped
     }
 }
 
-/// The nine events Peeksy registers, and the shape of the group it writes.
+/// Top-level JSON layout of an agent's hook configuration file.
+public enum HookConfigFormat: Sendable, Equatable {
+    /// Claude Code (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`):
+    /// `{"hooks": {"Event": [{"matcher"?: "...", "hooks": [{"type":"command", ...}]}]}}`.
+    case hooksObject
+    /// Antigravity (`~/.gemini/config/hooks.json`):
+    /// `{"<name>": {"SessionStart": [{"type":"command", ...}], "PreToolUse": [{"matcher":"*", "hooks":[...]}]}}`.
+    case namedHookMap(name: String)
+}
+
+/// The ten events Peeksy registers for Claude Code, and the shape of the group it writes.
 ///
 /// This is the single source of truth. `hooks/settings-snippet.json` is the
 /// human-readable copy of the same thing and a test asserts the two agree, so
@@ -30,6 +46,7 @@ public enum HookSpec {
         HookEventSpec(event: "SessionEnd", matcher: nil),
         HookEventSpec(event: "UserPromptSubmit", matcher: nil),
         HookEventSpec(event: "Stop", matcher: nil),
+        HookEventSpec(event: "StopFailure", matcher: nil),
         HookEventSpec(event: "Notification", matcher: nil),
         // Tool traffic — matched against every tool.
         HookEventSpec(event: "PreToolUse", matcher: "*"),
@@ -46,17 +63,30 @@ public enum HookSpec {
     public static let commandKey = "command"
     public static let commandType = "command"
 
+    /// A single command handler object: `{"type": "command", "command": ..., "timeout"?: ...}`.
+    public static func handler(command: String, timeout: Int? = nil) -> [String: Any] {
+        var entry: [String: Any] = [typeKey: commandType, commandKey: command]
+        if let timeout { entry["timeout"] = timeout }
+        return entry
+    }
+
     /// The canonical group Peeksy writes: one command hook, nothing else.
     ///
     /// `matcher` is OMITTED rather than written as `null` when the spec has
     /// none — a `null` matcher is not the same JSON as an absent one, and only
     /// the absent form matches what Claude Code's own docs show.
     public static func group(command: String, matcher: String?, timeout: Int? = nil) -> [String: Any] {
-        var handler: [String: Any] = [typeKey: commandType, commandKey: command]
-        if let timeout { handler["timeout"] = timeout }
-        var group: [String: Any] = [hooksKey: [handler]]
+        var group: [String: Any] = [hooksKey: [handler(command: command, timeout: timeout)]]
         if let matcher, !matcher.isEmpty { group[matcherKey] = matcher }
         return group
+    }
+
+    /// The canonical array element for `spec` — grouped (`{"matcher"?, "hooks": [...]}`)
+    /// or flat (`{"type": "command", ...}`).
+    public static func entry(command: String, spec: HookEventSpec) -> [String: Any] {
+        spec.isGrouped
+            ? group(command: command, matcher: spec.matcher, timeout: spec.timeout)
+            : handler(command: command, timeout: spec.timeout)
     }
 
     /// JUST our block, ready to paste — the same shape as
@@ -68,17 +98,26 @@ public enum HookSpec {
     /// problem the moment the project has users: the flag is documented as the
     /// paste-it-in-yourself escape hatch, the universal support request is
     /// "run this and paste the output", and a real `settings.json` carries
-    /// every other tool the user has hooked up. Nine lines are ours; the rest
+    /// every other tool the user has hooked up. Our entries are ours; the rest
     /// is nobody's business.
     ///
     /// "What will change in MY file" is a different question with its own
     /// answer already: the unified diff from `HookInstaller.preview`.
-    public static func snippet(command: String, events: [HookEventSpec] = HookSpec.events) -> [String: Any] {
+    public static func snippet(
+        command: String,
+        events: [HookEventSpec] = HookSpec.events,
+        format: HookConfigFormat = .hooksObject
+    ) -> [String: Any] {
         var groups: [String: Any] = [:]
         for spec in events {
-            groups[spec.event] = [group(command: command, matcher: spec.matcher, timeout: spec.timeout)]
+            groups[spec.event] = [entry(command: command, spec: spec)]
         }
-        return [hooksKey: groups]
+        switch format {
+        case .hooksObject:
+            return [hooksKey: groups]
+        case let .namedHookMap(name):
+            return [name: groups]
+        }
     }
 
     /// The script's filename. The identity we recognise our own groups by.
@@ -136,8 +175,12 @@ public enum HookSpec {
         if command == desired { return true }
         let path = unquoted(command)
         if path == unquoted(desired) { return true }
-        let names = source == .codex
-            ? ["peeksy-codex-hook.sh"] : ownedScriptNames
+        let names: [String]
+        switch source {
+        case .codex: names = ["peeksy-codex-hook.sh"]
+        case .antigravity: names = ["peeksy-antigravity-hook.sh"]
+        case .claudeCode, .mock: names = ownedScriptNames
+        }
         return names.contains { path.hasSuffix("/" + $0) || path == $0 }
     }
 

@@ -40,6 +40,16 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/PATH/TO/peeksy-hook.sh"
+          }
+        ]
+      }
+    ],
     "Notification": [
       {
         "hooks": [

@@ -3,9 +3,9 @@
 **Mission control for your AI agents.**
 
 Peeksy is a background macOS app that sits a small pill next to your MacBook's
-notch. Its colour reflects the most urgent state across your **Claude Code and
-Codex** sessions. Hover to see the list; click a row to return to its terminal
-tab or owning application.
+notch. Its colour reflects the most urgent state across your **Claude Code,
+Codex, and Antigravity** sessions. Hover to see the list; click a row to return
+to its terminal tab or owning application.
 
 <img src="assets/screenshot.png" alt="Peeksy expanded beside the notch, showing one working session" width="100%">
 
@@ -16,9 +16,10 @@ Peeksy keeps that visible without another window to watch.
 ## Requirements
 
 - macOS 14 or later
-- [Claude Code](https://claude.com/claude-code) and/or a current
+- [Claude Code](https://claude.com/claude-code) (verified on 2.1.337),
   [Codex CLI](https://developers.openai.com/codex/cli) with lifecycle hooks
-  (integration baseline: Codex CLI 0.154.0)
+  (verified on 0.172.0 / app-server-daemon 0.174.0), and/or
+  [Antigravity CLI (`agy`)](https://antigravity.google) (verified on 1.5.25)
 - A Swift toolchain (Xcode or the Command Line Tools). You build it yourself;
   see [Installing](#installing).
 
@@ -44,14 +45,15 @@ open ~/Applications/Peeksy.app
 The pill should appear next to the notch. Then do these two things once:
 
 1. **Register your agent hooks.** Hover the pill, open the gear menu, and
-   choose **Agent hooks…**. Select **Claude Code** or **Codex**, review the diff,
-   and install. Repeat for the other agent if you use both. For Codex, then
+   choose **Agent hooks…**. Select **Claude Code**, **Codex**, or **Antigravity**,
+   review the diff, and install. Repeat for each agent you use. For Codex, then
    **open `/hooks` in Codex and review and trust the Peeksy hooks**.
    Alternatively, use the command line:
 
    ```sh
    scripts/install_hook.sh --agent claude-code
-   scripts/install_hook.sh --agent codex       # then trust via Codex /hooks
+   scripts/install_hook.sh --agent codex        # then trust via Codex /hooks
+   scripts/install_hook.sh --agent antigravity  # writes ~/.gemini/config/hooks.json
    ```
 
 2. **Grant Automation.** Click any session row. macOS will ask for permission
@@ -141,6 +143,37 @@ cleanup, and click-to-focus with a trusted live session in that host.
 
 Reference: [Codex hooks](https://learn.chatgpt.com/docs/hooks).
 
+### Antigravity (`agy`)
+
+Open the gear menu → **Agent hooks…**, select **Antigravity**, and install the
+previewed hook configuration. Or from the command line:
+
+```sh
+./scripts/build_app.sh
+dist/Peeksy.app/Contents/MacOS/Peeksy --install-hook --agent antigravity
+```
+
+To preview, print just Peeksy's block, or uninstall:
+
+```sh
+dist/Peeksy.app/Contents/MacOS/Peeksy --install-hook --agent antigravity --dry-run
+dist/Peeksy.app/Contents/MacOS/Peeksy --print-hook-json --agent antigravity
+dist/Peeksy.app/Contents/MacOS/Peeksy --uninstall-hook --agent antigravity
+```
+
+Antigravity uses named top-level hooks in `~/.gemini/config/hooks.json`; Peeksy
+writes only its own `"peeksy"` block (leaving any other named hooks untouched)
+and installs its script to `~/.peeksy/peeksy-antigravity-hook.sh`. Restart any
+existing `agy` sessions to pick up the hook.
+
+`SessionStart`, `PreInvocation`, `PostInvocation`, `PostToolUse`, and `Stop`
+drive the notch states, and `USER_CANCELED` stops settle back to **idle**.
+`PreToolUse` is deliberately omitted because Antigravity treats an empty `{}`
+response on `PreToolUse` as a tool-call denial (and returning `"allow"` would
+bypass user permission prompts). The hook always prints `{}` and exits 0.
+Local terminal `agy` processes are discovered at launch and on the 15 s sweep
+(excluding server subcommands like `acp`, `remote-control`, and `mic-serve`).
+
 ### Launch at login, and quitting
 
 Peeksy has no Dock icon and no menu-bar menu. Launch-at-login, agent-hook setup,
@@ -161,15 +194,16 @@ Everything is local. There is no network code and no telemetry.
 
 | It reads | Why |
 |---|---|
-| Claude Code and Codex hook payloads | over a Unix domain socket (`0600`, in a `0700` directory), not a TCP port |
-| `~/.claude/projects/…/*.jsonl` | just enough of the tail to read the session's own task title |
+| Claude Code, Codex, and Antigravity hook payloads | over a Unix domain socket (`0600`, in a `0700` directory), not a TCP port |
+| `~/.claude/projects/…/*.jsonl` | just enough of the tail to read the session's own task title (`ai-title` and `custom-title`) |
 | `ps` / `lsof` | to find sessions that were already running at launch |
 | Terminal, via AppleScript | only to raise the tab you clicked |
 
 It stores its socket and optional diagnostic captures in
 `~/Library/Application Support/Peeksy`, and its installed scripts in `~/.peeksy`.
 Only an explicit installation writes hook configuration to
-`~/.claude/settings.json` or `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`). Those files often carry
+`~/.claude/settings.json`, `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
+or `~/.gemini/config/hooks.json`. Those files often carry
 other tools' hooks, so the installer is append-only, backed up, atomic, and
 preview-gated. It never rewrites what it did not add.
 
@@ -232,6 +266,7 @@ report.
 ```sh
 scripts/install_hook.sh --uninstall-hook
 scripts/install_hook.sh --uninstall-hook --agent codex
+scripts/install_hook.sh --uninstall-hook --agent antigravity
 rm -rf ~/Applications/Peeksy.app
 rm -rf ~/Library/Application\ Support/Peeksy
 ```
@@ -242,10 +277,10 @@ from System Settings → General → Login Items.
 ## How it works
 
 ```text
-Claude Code → peeksy-hook.sh       → /v1/event/claude-code → ClaudeCodeAdapter ┐
-Codex       → peeksy-codex-hook.sh → /v1/event/codex       → CodexAdapter      ├─→ SessionRegistry
-                       (private Unix socket + EventRouter)                   ┘         │
-                                                                               SessionStore → pill
+Claude Code → peeksy-hook.sh             → /v1/event/claude-code → ClaudeCodeAdapter  ┐
+Codex       → peeksy-codex-hook.sh       → /v1/event/codex       → CodexAdapter       ├─→ SessionRegistry
+Antigravity → peeksy-antigravity-hook.sh → /v1/event/antigravity → AntigravityAdapter ┘         │
+                               (private Unix socket + EventRouter)                     SessionStore → pill
 ```
 
 The codebase is split hard at AppKit:

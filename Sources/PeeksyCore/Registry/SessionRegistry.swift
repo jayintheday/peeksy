@@ -152,8 +152,17 @@ public struct SessionRegistry: Sendable {
             endedCodexSessions.remove(id)
         }
         if sessions[id] == nil {
-            // May be the first real event from a process we seeded at launch.
-            _ = adopt(realID: e.sessionID, pid: e.pid, tty: e.tty, now: now, source: e.source)
+            // May be the first real event from a process we seeded at launch
+            // or discovered on a reap sweep.
+            _ = adopt(
+                realID: e.sessionID,
+                pid: e.pid,
+                tty: e.tty,
+                cwd: e.cwd,
+                dedicatedProcess: e.dedicatedProcess,
+                now: now,
+                source: e.source
+            )
         }
 
         var s = sessions[id] ?? Session(
@@ -172,7 +181,14 @@ public struct SessionRegistry: Sendable {
            !["Stop", "Interrupt", "SessionEnd", "UserPromptSubmit"].contains(e.hookEventName) {
             return .dropped(reason: "late event for completed Codex turn")
         }
-        if let dedicated = e.dedicatedProcess { s.dedicatedProcess = dedicated }
+
+        // Codex 0.160+ delegates TUI sessions to a shared `app-server` daemon
+        // whose hooks arrive with `dedicatedProcess == false` and no tty. Once
+        // adopted onto a real terminal session, keep the terminal's pid/tty so
+        // click-to-focus and liveness keep tracking the TUI process.
+        let sharedDaemonOverlay = s.dedicatedProcess == true && s.tty != nil
+            && e.dedicatedProcess == false && e.tty == nil
+        if !sharedDaemonOverlay, let dedicated = e.dedicatedProcess { s.dedicatedProcess = dedicated }
 
         // A hook event is hook-truth. Whatever this row used to be, it is real now.
         s.origin = .hook
@@ -185,7 +201,7 @@ public struct SessionRegistry: Sendable {
         // session's terminal" is built on.
         if let cwd = e.cwd { s.cwd = cwd }
         if let tty = e.tty { s.tty = tty }
-        if let pid = e.pid { s.pid = pid }
+        if !sharedDaemonOverlay, let pid = e.pid { s.pid = pid }
         if let toolSummary = e.toolSummary { s.lastToolSummary = toolSummary }
 
         if e.source == .codex {
@@ -199,10 +215,21 @@ public struct SessionRegistry: Sendable {
             return .updated(id)
         }
 
+        if e.source == .antigravity {
+            applyAntigravity(e, to: &s, now: now)
+            if e.hookEventName == "SessionEnd" {
+                sessions.removeValue(forKey: id)
+                return .removed(id)
+            }
+            sessions[id] = s
+            return .updated(id)
+        }
+
         switch e.hookEventName {
         case "SessionStart":
             s.state = .idle
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure":
+        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+             "PermissionDenied", "ElicitationResult":
             s.state = .working
             // BACKSTOP: a permission dialog answered on the KEYBOARD fires the next
             // progress event but never tells us the pending resolved. Any progress
@@ -213,16 +240,17 @@ public struct SessionRegistry: Sendable {
             if HookEnvelope.attentionNotifications.contains(e.notificationType ?? "") {
                 s.state = .needsAttention
             }
-        case "PermissionRequest":
+        case "PermissionRequest", "Elicitation":
+            let fallback = e.hookEventName == "Elicitation" ? "Input requested" : "Permission requested"
             s.state = .needsAttention
             s.pendingPermission = PendingPermission(
                 requestID: e.permissionRequestID ?? "\(id)#\(now.timeIntervalSince1970)",
                 toolName: e.toolName ?? "",
-                summary: e.toolSummary ?? e.toolName ?? "Permission requested",
-                detail: e.toolDetail ?? e.toolSummary ?? e.toolName ?? "Permission requested",
+                summary: e.toolSummary ?? e.toolName ?? fallback,
+                detail: e.toolDetail ?? e.toolSummary ?? e.toolName ?? fallback,
                 receivedAt: now
             )
-        case "Stop":
+        case "Stop", "StopFailure":
             s.state = .done
             s.pendingPermission = nil
         case "SessionEnd":
@@ -259,6 +287,31 @@ public struct SessionRegistry: Sendable {
             if let tty = bareTTY(process.tty),
                sessions.values.contains(where: { $0.source == source && bareTTY($0.tty) == tty }) { continue }
 
+            // Reverse adoption for Codex 0.160+ app-server-daemon:
+            // When a daemon hook arrives before the sweep discovers the user's
+            // terminal `codex` process, attach the terminal's real pid/tty onto
+            // the live hook row (when the cwd match is unique) rather than
+            // spawning a duplicate bootstrap placeholder.
+            if source == .codex,
+               let tty = bareTTY(process.tty),
+               let wantedCwd = canonicalCwd(process.cwd) {
+                let unboundHooks = sessions.values.filter {
+                    $0.source == .codex
+                        && $0.origin == .hook
+                        && $0.tty == nil
+                        && $0.dedicatedProcess != true
+                        && canonicalCwd($0.cwd) == wantedCwd
+                }
+                if unboundHooks.count == 1, var live = sessions[unboundHooks[0].key] {
+                    live.pid = process.pid
+                    live.tty = tty
+                    live.dedicatedProcess = true
+                    sessions[live.key] = live
+                    created.append(live.id)
+                    continue
+                }
+            }
+
             let rawID = "boot:\(process.pid)"
             let id = Session.key(source: source, id: rawID)
             guard sessions[id] == nil else { continue }
@@ -275,7 +328,7 @@ public struct SessionRegistry: Sendable {
                 updatedAt: now,
                 createdAt: now
             )
-            sessions[id]?.dedicatedProcess = source == .codex ? true : nil
+            sessions[id]?.dedicatedProcess = (source == .codex || source == .antigravity) ? true : nil
             created.append(rawID)
         }
         return created
@@ -283,14 +336,24 @@ public struct SessionRegistry: Sendable {
 
     /// Fold a bootstrap placeholder into a real hook session.
     ///
-    /// Match order: exact pid, then exact normalised tty. `createdAt` and `cwd`
-    /// carry forward so "started 40 minutes ago" survives the upgrade — that is
-    /// the whole point of bootstrapping.
+    /// Match order: exact pid, then exact normalised tty, then (for shared-daemon
+    /// hooks with no tty, such as Codex `app-server`) a unique bootstrap
+    /// placeholder of the same source and working directory. `createdAt` and
+    /// `cwd` carry forward so "started 40 minutes ago" survives the upgrade —
+    /// that is the whole point of bootstrapping.
     ///
     /// Returns the placeholder id that was consumed, or `nil` when there was
     /// nothing to adopt.
     @discardableResult
-    public mutating func adopt(realID: String, pid: Int32?, tty: String?, now: Date, source: AgentSource = .claudeCode) -> String? {
+    public mutating func adopt(
+        realID: String,
+        pid: Int32?,
+        tty: String?,
+        cwd: String? = nil,
+        dedicatedProcess: Bool? = nil,
+        now: Date,
+        source: AgentSource = .claudeCode
+    ) -> String? {
         let key = Session.key(source: source, id: realID)
         guard !realID.isEmpty, sessions[key] == nil else { return nil }
 
@@ -303,15 +366,23 @@ public struct SessionRegistry: Sendable {
         if placeholder == nil, let wantedTTY {
             placeholder = candidates.first { $0.source == source && bareTTY($0.tty) == wantedTTY }
         }
+        if placeholder == nil, wantedTTY == nil, dedicatedProcess == false,
+           let wantedCwd = canonicalCwd(cwd) {
+            let cwdMatches = candidates.filter {
+                $0.source == source && canonicalCwd($0.cwd) == wantedCwd
+            }
+            if cwdMatches.count == 1 { placeholder = cwdMatches[0] }
+        }
         guard let found = placeholder else { return nil }
 
+        let preserveTerminalPid = (dedicatedProcess == false && wantedTTY == nil && found.dedicatedProcess == true)
         sessions.removeValue(forKey: found.key)
         sessions[key] = Session(
             id: realID,
             source: found.source,
             cwd: found.cwd,
             tty: wantedTTY ?? found.tty,
-            pid: pid ?? found.pid,
+            pid: preserveTerminalPid ? found.pid : (pid ?? found.pid),
             state: found.state,
             origin: .hook,
             updatedAt: now,
@@ -340,7 +411,7 @@ public struct SessionRegistry: Sendable {
     func liveness(of session: Session, now: Date) -> PidStatus {
         guard let pid = session.pid, pid > 0 else { return .unknown }
         guard isPidAlive(pid) else { return .dead }
-        if session.source == .codex && session.dedicatedProcess != true { return .unknown }
+        if (session.source == .codex || session.source == .antigravity) && session.dedicatedProcess != true { return .unknown }
         guard let scan = agentPidScan,
               max(0, now.timeIntervalSince(scan.at)) < policy.scanFreshness
         else { return .alive }
@@ -458,9 +529,9 @@ public struct SessionRegistry: Sendable {
                 toolName: e.toolName ?? "", summary: e.toolSummary ?? "Permission requested",
                 detail: e.toolDetail ?? "Permission requested", receivedAt: now)
             s.state = .needsAttention
-        case "PreToolUse", "PostToolUse":
+        case "PreToolUse", "PostToolUse", "PostToolUseFailure":
             s.turnID = e.turnID ?? s.turnID
-            if e.hookEventName == "PostToolUse" {
+            if e.hookEventName == "PostToolUse" || e.hookEventName == "PostToolUseFailure" {
                 s.pendingPermissions.removeValue(forKey: permissionKey())
                 // PermissionRequest currently often has no tool_use_id.
                 if let description = e.toolDetail ?? e.toolSummary {
@@ -477,6 +548,48 @@ public struct SessionRegistry: Sendable {
         default: break
         }
         s.pendingPermission = oldestPermission(in: s)
+    }
+
+    private func applyAntigravity(_ e: HookEnvelope, to s: inout Session, now: Date) {
+        switch e.hookEventName {
+        case "SessionStart":
+            s.state = .idle
+            s.pendingPermission = nil
+        case "UserPromptSubmit", "PreInvocation", "PostInvocation", "PostToolUse", "PostToolUseFailure":
+            s.state = .working
+            s.pendingPermission = nil
+        case "PreToolUse":
+            if AntigravityAdapter.attentionTools.contains(e.toolName ?? "") {
+                s.state = .needsAttention
+                s.pendingPermission = PendingPermission(
+                    requestID: e.permissionRequestID ?? "\(e.key)#\(now.timeIntervalSince1970)",
+                    toolName: e.toolName ?? "",
+                    summary: e.toolSummary ?? "Waiting for answer",
+                    detail: e.toolDetail ?? e.toolSummary ?? "Waiting for answer",
+                    receivedAt: now
+                )
+            } else {
+                s.state = .working
+                s.pendingPermission = nil
+            }
+        case "PermissionRequest":
+            s.state = .needsAttention
+            s.pendingPermission = PendingPermission(
+                requestID: e.permissionRequestID ?? "\(e.key)#\(now.timeIntervalSince1970)",
+                toolName: e.toolName ?? "",
+                summary: e.toolSummary ?? e.toolName ?? "Permission requested",
+                detail: e.toolDetail ?? e.toolSummary ?? e.toolName ?? "Permission requested",
+                receivedAt: now
+            )
+        case "Interrupt":
+            s.state = .idle
+            s.pendingPermission = nil
+        case "Stop":
+            s.state = .done
+            s.pendingPermission = nil
+        default:
+            break
+        }
     }
 
     private func oldestPermission(in s: Session) -> PendingPermission? {
@@ -506,5 +619,18 @@ public struct SessionRegistry: Sendable {
         case "", "??", "?", "-": return nil
         default: return t
         }
+    }
+
+    /// Normalise macOS `/private/tmp` and `/private/var` aliases so `lsof`
+    /// paths match hook `cwd` values during shared-daemon adoption.
+    private func canonicalCwd(_ raw: String?) -> String? {
+        guard let key = ProjectLabel.projectKey(raw) else { return nil }
+        if key == "/private/tmp" || key.hasPrefix("/private/tmp/") {
+            return String(key.dropFirst("/private".count))
+        }
+        if key == "/private/var" || key.hasPrefix("/private/var/") {
+            return String(key.dropFirst("/private".count))
+        }
+        return key
     }
 }

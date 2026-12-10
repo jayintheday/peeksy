@@ -63,10 +63,11 @@ jobs:
       - name: Verify the signature
         run: codesign --verify --verbose=2 dist/Peeksy.app
 
-      - name: Check both bundled hook scripts
+      - name: Check bundled hook scripts
         run: |
           test -x dist/Peeksy.app/Contents/Resources/peeksy-hook.sh
           test -x dist/Peeksy.app/Contents/Resources/peeksy-codex-hook.sh
+          test -x dist/Peeksy.app/Contents/Resources/peeksy-antigravity-hook.sh
 
       - name: Exercise the Codex installer against temporary settings
         run: python3 scripts/test_codex_install.py dist/Peeksy.app/Contents/MacOS/Peeksy

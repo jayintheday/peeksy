@@ -1,5 +1,6 @@
 import PeeksyCore
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - Metrics

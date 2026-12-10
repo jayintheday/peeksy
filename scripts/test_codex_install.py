@@ -56,6 +56,22 @@ with tempfile.TemporaryDirectory(prefix='peeksy codex ') as scratch:
     config.write_text('broken JSON')
     assert set(json.loads(run('--print-hook-json', '--agent', 'codex'))['hooks']) == expected
     legacy = json.loads(run('--print-hook-json'))['hooks']
-    assert len(legacy) == 9 and 'Notification' in legacy and 'Interrupt' not in legacy
+    assert len(legacy) == 10 and 'Notification' in legacy and 'StopFailure' in legacy and 'Interrupt' not in legacy
+    # Exercise Antigravity named-hook format too.
+    agy_config = root / 'agy-hooks.json'
+    agy_original = {'lint-checker': {'PostToolUse': [{'matcher': 'run_command', 'hooks': [{'type': 'command', 'command': './lint.sh'}]}]}}
+    agy_config.write_text(json.dumps(agy_original))
+    run('--install-hook', '--agent', 'antigravity', '--settings', str(agy_config), '--hook-path', str(observer), '--yes')
+    agy_installed = json.loads(agy_config.read_text())
+    assert agy_installed['lint-checker'] == agy_original['lint-checker']
+    agy_expected = {'SessionStart', 'PreInvocation', 'PostInvocation', 'PostToolUse', 'Stop'}
+    assert set(agy_installed['peeksy']) == agy_expected
+    assert 'PreToolUse' not in agy_installed['peeksy']
+    assert agy_installed['peeksy']['SessionStart'][0] == {'type': 'command', 'command': command, 'timeout': 3}
+    assert agy_installed['peeksy']['PostToolUse'][0] == {'matcher': '*', 'hooks': [{'type': 'command', 'command': command, 'timeout': 3}]}
+    run('--uninstall-hook', '--agent', 'antigravity', '--settings', str(agy_config), '--hook-path', str(observer), '--yes')
+    assert json.loads(agy_config.read_text()) == agy_original
+    agy_snippet = json.loads(run('--print-hook-json', '--agent', 'antigravity'))
+    assert set(agy_snippet) == {'peeksy'} and set(agy_snippet['peeksy']) == agy_expected
     run('--print-hook-json', '--agent', 'unknown', status=2)
-print('Codex CLI installation: preview, install, repeat, uninstall, paths, preservation, and legacy defaults passed.')
+print('Codex & Antigravity CLI installation: preview, install, repeat, uninstall, paths, preservation, and legacy defaults passed.')

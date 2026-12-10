@@ -92,6 +92,10 @@ struct CodexBridgeTests {
         2 /usr/local/bin/codex app-server
         5 /usr/local/bin/codex --remote unix://
         6 /usr/local/bin/codex --remote=unix://
+        7 /usr/local/bin/codex app-server-daemon
+        8 /usr/local/bin/codex exec-server --concurrent-requests 32
+        9 /usr/local/bin/codex remote-control
+        10 /usr/local/bin/codex --managed-daemon
         """)
         #expect(pids == [1])
     }

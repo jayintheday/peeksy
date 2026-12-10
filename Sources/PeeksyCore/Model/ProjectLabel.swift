@@ -5,8 +5,8 @@ import Foundation
 ///
 /// The identity half is the interesting one. Basenames collide constantly on a
 /// real machine — this one has `test-app/test-app-1` and
-/// `snacksnap-master/project-snacksnap`, plus `TestRepo` and
-/// `Testrepo-Friendsofclaude` which differ only by case and suffix. Keying on
+/// `sample-app-master/project-sample-app`, plus `TestRepo` and
+/// `Testrepo-example` which differ only by case and suffix. Keying on
 /// the basename silently merges unrelated sessions, so `projectKey` is the FULL
 /// path and only the *display* form is shortened.
 public enum ProjectLabel {

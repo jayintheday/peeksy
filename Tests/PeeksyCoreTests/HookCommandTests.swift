@@ -10,7 +10,7 @@ import Testing
 /// Code runs through `/bin/sh -c` — and the shell word-split it:
 ///
 ///     SessionEnd hook […] failed:
-///     /bin/sh: /Users/vijay/Library/Application: No such file or directory
+///     /bin/sh: /Users/test-user/Library/Application: No such file or directory
 ///
 /// The hook never ran once, for any session. It was not caught because the
 /// smoke test piped a payload into the SCRIPT (`… | "$HOOK"`), which bypasses
@@ -23,7 +23,7 @@ struct HookCommandTests {
 
     @Test("an ordinary path is left completely alone")
     func plainPathIsNotQuoted() {
-        let path = "/Users/vijay/.peeksy/peeksy-hook.sh"
+        let path = "/Users/test-user/.peeksy/peeksy-hook.sh"
         #expect(HookSpec.shellQuoted(path) == path)
     }
 
@@ -43,7 +43,7 @@ struct HookCommandTests {
     @Test("quoting round-trips", arguments: [
         "/Users/v/.peeksy/peeksy-hook.sh",
         "/Users/v/Application Support/Peeksy/peeksy-hook.sh",
-        "/Users/Vijay Patel/.peeksy/peeksy-hook.sh",
+        "/Users/Test User/.peeksy/peeksy-hook.sh",
         "/tmp/it's/peeksy-hook.sh",
         "/tmp/a$b/peeksy-hook.sh",
         "/tmp/a;rm -rf x/peeksy-hook.sh",
@@ -118,8 +118,8 @@ struct HookCommandTests {
 
     @Test("the default hook path has no spaces in it")
     func defaultPathIsSpaceFree() {
-        let path = SupportPaths.hookScript(home: URL(fileURLWithPath: "/Users/vijay")).path
-        #expect(path == "/Users/vijay/.peeksy/peeksy-hook.sh")
+        let path = SupportPaths.hookScript(home: URL(fileURLWithPath: "/Users/test-user")).path
+        #expect(path == "/Users/test-user/.peeksy/peeksy-hook.sh")
         #expect(!path.contains(" "))
         // Belt and braces: even so, the command is built through shellQuoted, so
         // a home directory with a space in it still works.
@@ -128,7 +128,7 @@ struct HookCommandTests {
 
     @Test("a home directory with a space still yields a working command")
     func spacedHomeStillWorks() {
-        let path = SupportPaths.hookScript(home: URL(fileURLWithPath: "/Users/Vijay Patel")).path
+        let path = SupportPaths.hookScript(home: URL(fileURLWithPath: "/Users/Test User")).path
         #expect(path.contains(" "))
         #expect(HookSpec.shellQuoted(path).hasPrefix("'"))
     }

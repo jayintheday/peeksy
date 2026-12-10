@@ -168,7 +168,7 @@ struct HookInstallerTests {
 
         #expect(!preview.isNoOp)
         #expect(preview.audit.isClean)
-        #expect(preview.headline.contains("9 events to register"))
+        #expect(preview.headline.contains("10 events to register"))
         // Only additions: the reordering JSONSerialization imposes appears on
         // BOTH sides and cancels, so a `-` line here would be a real removal.
         let removals = preview.diff.split(separator: "\n").filter {
@@ -253,7 +253,7 @@ struct HookInstallerTests {
         #expect(!preview.settingsExisted)
         try installer.apply(preview)
         #expect(installer.isInstalled())
-        #expect((try SettingsIO.read(scratch.settings)?[HookSpec.hooksKey] as? [String: Any])?.count == 9)
+        #expect((try SettingsIO.read(scratch.settings)?[HookSpec.hooksKey] as? [String: Any])?.count == 10)
     }
 
     @Test("a partial install reads as NOT installed")
@@ -261,7 +261,7 @@ struct HookInstallerTests {
         let scratch = Scratch("partial")
         var settings = SettingsFixture.object
         var hooks = try #require(settings[HookSpec.hooksKey] as? [String: Any])
-        // Five of nine — the state a hand-edit or an interrupted install leaves.
+        // Five of ten — the state a hand-edit or an interrupted install leaves.
         for event in ["SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "Notification"] {
             var groups = hooks[event] as? [Any] ?? []
             groups.append(HookSpec.group(command: SettingsFixture.ourCommand, matcher: nil))
@@ -272,9 +272,9 @@ struct HookInstallerTests {
 
         let installer = self.installer(scratch)
         // A substring scan would say yes here, which is exactly why it was
-        // replaced: the four tool events are missing and no row would ever move.
+        // replaced: the remaining events are missing and no row would ever move.
         #expect(!installer.isInstalled())
-        #expect(try installer.preview().headline.contains("4 events to register"))
+        #expect(try installer.preview().headline.contains("5 events to register"))
     }
 
     @Test("an unparseable settings file refuses at preview time and never writes")
@@ -398,11 +398,20 @@ struct SettingsMergeLiveTests {
         // from either starting state, which is the property that matters.
         let clean = try SettingsMerge.uninstall(from: before, command: command).merged
         let installed = try SettingsMerge.install(into: before, command: command).merged
+        let reinstalled = try SettingsMerge.install(into: clean, command: command).merged
 
+        // Uninstalling either an existing or freshly installed file produces
+        // the exact same foreign-only settings, and reinstalling is idempotent.
+        // Note: if Peeksy was installed earlier than another tool, `reinstalled`
+        // appends Peeksy at the end of each event array rather than its older
+        // index, so we verify round-trip uninstall and preservation audit.
         #expect(canonical(try SettingsMerge.uninstall(from: installed, command: command).merged)
                 == canonical(clean))
-        #expect(canonical(try SettingsMerge.install(into: clean, command: command).merged)
-                == canonical(installed))
+        #expect(canonical(try SettingsMerge.uninstall(from: reinstalled, command: command).merged)
+                == canonical(clean))
+        #expect(canonical(try SettingsMerge.install(into: reinstalled, command: command).merged)
+                == canonical(reinstalled))
+        #expect(SettingsAudit.preservation(before: clean, after: reinstalled, command: command).isClean)
 
         // And the foreign half is untouched by either direction.
         for key in before.keys where key != HookSpec.hooksKey {
